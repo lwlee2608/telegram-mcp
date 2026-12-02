@@ -108,23 +108,9 @@ func readToken(opts Options, stored string) (string, error) {
 }
 
 func findChannels(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, opts Options) ([]config.Chat, error) {
-	var updates []telegram.Update
-	var offset int64
-	for {
-		batch, err := client.GetUpdates(ctx, offset, 0)
-		if err != nil {
-			return nil, err
-		}
-		if len(batch) == 0 {
-			break
-		}
-		updates = append(updates, batch...)
-		offset = batch[len(batch)-1].UpdateID + 1
-	}
-
-	added := cfg.Add(Channels(updates)...)
-	if len(added) > 0 {
-		return added, nil
+	offset, err := skipBacklog(ctx, client)
+	if err != nil {
+		return nil, err
 	}
 
 	link := fmt.Sprintf("https://t.me/%s?startchannel&admin=post_messages", bot.Username)
@@ -136,6 +122,8 @@ func findChannels(ctx context.Context, client *telegram.Client, bot telegram.Use
 
 	waitCtx, cancel := context.WithTimeout(ctx, opts.Wait)
 	defer cancel()
+	var updates []telegram.Update
+	var added []config.Chat
 	for len(added) == 0 {
 		batch, err := client.GetUpdates(waitCtx, offset, pollSec)
 		if waitCtx.Err() != nil {
@@ -152,6 +140,17 @@ func findChannels(ctx context.Context, client *telegram.Client, bot telegram.Use
 		added = cfg.Add(Channels(updates)...)
 	}
 	return added, nil
+}
+
+func skipBacklog(ctx context.Context, client *telegram.Client) (int64, error) {
+	var offset int64
+	for {
+		batch, err := client.GetUpdates(ctx, offset, 0)
+		if err != nil || len(batch) == 0 {
+			return offset, err
+		}
+		offset = batch[len(batch)-1].UpdateID + 1
+	}
 }
 
 func Channels(updates []telegram.Update) []config.Chat {

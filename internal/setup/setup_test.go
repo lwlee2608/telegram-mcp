@@ -163,14 +163,15 @@ func (r *run) allowed() []config.Chat {
 	return cfg.AllowedChats
 }
 
-func TestRunChannelAlreadyQueued(t *testing.T) {
-	api := newFakeAPI(t, []telegram.Update{member(-1001, "administrator")}, nil)
+func TestRunIgnoresBacklog(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{member(-1001, "administrator"), post(-1002, "channel")}, nil)
 	r := newRun(t, api, token+"\n")
 
-	if err := Run(context.Background(), r.opts); err != nil {
-		t.Fatal(err)
+	err := Run(context.Background(), r.opts)
+	if err == nil || !strings.Contains(err.Error(), "no channel found") {
+		t.Fatalf("err = %v", err)
 	}
-	if len(r.allowed()) != 1 || len(r.opened) != 0 {
+	if len(r.allowed()) != 0 || len(r.opened) != 1 {
 		t.Fatalf("allowed=%+v opened=%v", r.allowed(), r.opened)
 	}
 	if strings.Contains(r.out.String(), token) {
