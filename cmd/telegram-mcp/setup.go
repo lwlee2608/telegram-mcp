@@ -33,6 +33,10 @@ func runSetup(args []string) {
 		fmt.Fprintln(os.Stderr, "✗", err)
 		os.Exit(1)
 	}
+	if *noRegister {
+		fmt.Println("Done.")
+		return
+	}
 	fmt.Println("Done. Restart Claude Code, then run /mcp to check.")
 }
 
