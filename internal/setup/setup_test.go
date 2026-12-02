@@ -649,6 +649,9 @@ func TestRunWithoutOwnerFlagIgnoresDMs(t *testing.T) {
 	if cfg.Owner != nil || len(cfg.AllowedChats) != 1 || cfg.AllowedChats[0].ID != -6 {
 		t.Fatalf("config = %+v", cfg)
 	}
+	if connects, _ := (store.Store{Dir: r.opts.ConfigDir}).Connects(); len(connects) != 1 || connects[0].Message.Chat.ID != 42 {
+		t.Fatalf("pending DM connect not kept: %+v", connects)
+	}
 }
 
 func TestRunOwnerIgnoresChats(t *testing.T) {
@@ -663,6 +666,9 @@ func TestRunOwnerIgnoresChats(t *testing.T) {
 	}
 	if cfg, _ := config.Load(r.opts.ConfigDir); cfg.Owner != nil || len(cfg.AllowedChats) != 0 {
 		t.Fatalf("config = %+v", cfg)
+	}
+	if connects, _ := (store.Store{Dir: r.opts.ConfigDir}).Connects(); len(connects) != 1 || connects[0].Message.Chat.ID != -7 {
+		t.Fatalf("pending group connect not kept: %+v", connects)
 	}
 }
 

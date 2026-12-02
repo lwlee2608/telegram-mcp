@@ -121,11 +121,20 @@ func TestStoreSkipsChatsNotAllowedButKeepsConnectsIncludingDM(t *testing.T) {
 	if len(connects) != 2 || connects[0].Message.Chat.ID != -1 || connects[1].Message.Chat.ID != 5 {
 		t.Fatalf("connects = %+v", connects)
 	}
-	if err := s.ClearConnects(); err != nil {
+	if err := s.ClearConnects(true); err != nil {
 		t.Fatal(err)
 	}
-	if connects, _ := s.Connects(); len(connects) != 0 {
-		t.Fatalf("connects = %+v", connects)
+	if connects, _ := s.Connects(); len(connects) != 1 || connects[0].Message.Chat.ID != -1 {
+		t.Fatalf("after clearing DMs = %+v", connects)
+	}
+	if err := s.Add([]telegram.Update{dm}, allowAll); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearConnects(false); err != nil {
+		t.Fatal(err)
+	}
+	if connects, _ := s.Connects(); len(connects) != 1 || connects[0].Message.Chat.ID != 5 {
+		t.Fatalf("after clearing chats = %+v", connects)
 	}
 }
 

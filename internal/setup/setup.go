@@ -250,13 +250,13 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		offset = batch[len(batch)-1].UpdateID + 1
 	}
 	if !done {
-		if err := st.ClearConnects(); err != nil || !opts.Owner {
+		if err := st.ClearConnects(opts.Owner); err != nil || !opts.Owner {
 			return nil, err
 		}
 		return nil, fmt.Errorf("no DM with the code arrived; run setup --owner again, and send /connect <code> to @%s in a private chat during the wait", bot.Username)
 	}
 	_, _ = client.GetUpdates(ctx, offset, 0)
-	if err := st.ClearConnects(); err != nil {
+	if err := st.ClearConnects(opts.Owner); err != nil {
 		return nil, err
 	}
 
