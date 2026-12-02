@@ -77,12 +77,8 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 	st := store.Store{Dir: opts.ConfigDir, Bot: bot.Username}
-	edits, err := prune(ctx, client, bot, cfg, st, opts.Out)
-	if err != nil {
-		return err
-	}
-	if len(edits) > 0 {
-		if cfg, err = savePruned(ctx, st, opts.ConfigDir, edits); err != nil {
+	if edits := prune(ctx, client, bot, cfg, opts.Out); len(edits) > 0 {
+		if cfg, err = savePruned(ctx, st, opts.ConfigDir, edits, opts.Out); err != nil {
 			return err
 		}
 	}
@@ -146,41 +142,37 @@ func readToken(opts Options, stored string) (string, error) {
 type edit struct {
 	id   int64
 	chat *config.Chat
+	done string
 }
 
-func prune(ctx context.Context, client *telegram.Client, bot telegram.User, cfg config.Config, st store.Store, out io.Writer) ([]edit, error) {
+func prune(ctx context.Context, client *telegram.Client, bot telegram.User, cfg config.Config, out io.Writer) []edit {
 	var edits []edit
 	for _, chat := range cfg.AllowedChats {
 		old := chat
 		state, reason := check(ctx, client, bot, &chat)
-		if chat.ID != old.ID {
-			if err := st.MoveChat(old.ID, chat.ID); err != nil {
-				return nil, err
-			}
-			fmt.Fprintf(out, "✓ Group %d was upgraded to a supergroup; new id %d saved\n", old.ID, chat.ID)
-		}
 		switch state {
 		case canPost:
 			fmt.Fprintf(out, "✓ Can post: %s\n", chat)
 		case cannotPost:
 			fmt.Fprintf(out, "! Cannot post: %s: %s\n", chat, reason)
-		case gone:
-			fmt.Fprintf(out, "✗ Removed: %s: %s\n", chat, reason)
 		case unknown:
 			fmt.Fprintf(out, "! Could not check: %s: %s\n", chat, reason)
 		}
-		if state == gone {
-			edits = append(edits, edit{old.ID, nil})
-		} else if chat != old {
-			edits = append(edits, edit{old.ID, &chat})
+		switch {
+		case state == gone:
+			edits = append(edits, edit{old.ID, nil, fmt.Sprintf("✗ Removed: %s: %s\n", chat, reason)})
+		case chat.ID != old.ID:
+			edits = append(edits, edit{old.ID, &chat, fmt.Sprintf("✓ Group %d was upgraded to a supergroup; new id %d saved\n", old.ID, chat.ID)})
+		case chat != old:
+			edits = append(edits, edit{old.ID, &chat, ""})
 		}
 	}
-	return edits, nil
+	return edits
 }
 
 // A read may have changed the config while prune checked the chats, so apply
 // prune's edits to the config as it is under the poll lock.
-func savePruned(ctx context.Context, st store.Store, dir string, edits []edit) (config.Config, error) {
+func savePruned(ctx context.Context, st store.Store, dir string, edits []edit, out io.Writer) (config.Config, error) {
 	lockCtx, cancel := context.WithTimeout(ctx, lockWait)
 	unlock, err := st.LockPoll(lockCtx)
 	cancel()
@@ -199,11 +191,23 @@ func savePruned(ctx context.Context, st store.Store, dir string, edits []edit) (
 		if e.chat == nil || e.chat.ID != e.id {
 			cfg.Remove(e.id)
 		}
-		if e.chat != nil {
-			cfg.Add(*e.chat)
+		if e.chat == nil {
+			continue
 		}
+		if e.chat.ID != e.id {
+			if err := st.MoveChat(e.id, e.chat.ID); err != nil {
+				return cfg, err
+			}
+		}
+		cfg.Add(*e.chat)
 	}
-	return cfg, config.Save(dir, cfg)
+	if err := config.Save(dir, cfg); err != nil {
+		return cfg, err
+	}
+	for _, e := range edits {
+		fmt.Fprint(out, e.done)
+	}
+	return cfg, nil
 }
 
 func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, opts Options) ([]config.Chat, error) {

@@ -909,6 +909,35 @@ func TestRunUpgradeInPruneKeepsHistory(t *testing.T) {
 	}
 }
 
+func TestRunUpgradeInPruneBusyChangesNothing(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	api.migrated[-10] = -1000010
+	api.members[-1000010] = telegram.ChatMember{Status: "member"}
+	r := newRun(t, api, token)
+	r.opts.NoWait = true
+	st := basicGroup(t, r)
+	unlock, err := st.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if err := Run(ctx, r.opts); !errors.Is(err, store.ErrBusy) {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(r.out.String(), "new id") {
+		t.Fatalf("output:\n%s", r.out.String())
+	}
+	if a := r.allowed(); len(a) != 1 || a[0].ID != -10 {
+		t.Fatalf("allowed = %+v", a)
+	}
+	if msgs, _ := st.Messages([]int64{-10}, 10); len(msgs) != 1 {
+		t.Fatalf("history moved: %+v", msgs)
+	}
+}
+
 func TestRunUpgradeInPruneKeepsConfigSavedByRead(t *testing.T) {
 	api := newFakeAPI(t, nil, nil)
 	api.migrated[-10] = -1000010
