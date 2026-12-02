@@ -27,7 +27,7 @@ func runSetup(args []string) {
 	noRegister := flags.Bool("no-register", false, "do not register the server with Claude Code")
 	wait := flags.Duration("wait", 2*time.Minute, "how long to wait for the bot to be added to a chat")
 	noWait := flags.Bool("no-wait", false, "save the token and check allowed chats, without waiting for a new chat")
-	group := flags.Bool("group", false, "wait for a group only, and do not open the channel link")
+	group := flags.Bool("group", false, "do not open or print the channel link, for adding a group")
 	code := flags.String("code", "", "connect code (digits) for a chat the bot is already in; random when empty")
 	_ = flags.Parse(args)
 	if !validCode(*code) {
