@@ -3,6 +3,9 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -109,6 +112,17 @@ func TestStoreNonTextPlaceholders(t *testing.T) {
 	}
 	if fmt.Sprintf("%q", got) != `[": [photo] sunset" ": [animation]" "News: [video note]" ": [story]" ": [paid media] pay"]` {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestStoreDamagedFileNamesIt(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	path := filepath.Join(s.Dir, fileName)
+	if err := os.WriteFile(path, []byte("{oops"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Messages([]int64{-1}, 10); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("err = %v", err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -167,7 +168,8 @@ func (s Store) lockFile(name string) (*os.File, error) {
 
 func (s Store) load() (data, error) {
 	d := data{Chats: map[int64][]Message{}}
-	b, err := os.ReadFile(filepath.Join(s.Dir, fileName))
+	path := filepath.Join(s.Dir, fileName)
+	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return d, nil
 	}
@@ -175,7 +177,7 @@ func (s Store) load() (data, error) {
 		return d, err
 	}
 	if err := json.Unmarshal(b, &d); err != nil {
-		return d, err
+		return d, fmt.Errorf("%s: %w", path, err)
 	}
 	if d.Chats == nil {
 		d.Chats = map[int64][]Message{}
