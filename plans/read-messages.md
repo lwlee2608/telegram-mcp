@@ -23,6 +23,7 @@
 - **Edits** — an edited message replaces its stored text `agent`
 - **Approval** — reads need no extra approval in pi; Claude Code keeps its default per-tool prompt `agent`
 - **Demo** — user runs steps
+- **Build mode** — orchestrator; worker Opus 5.5 medium, reviewer Opus 5.5 high
 
 ## Progress
 Active: 1 · 0/8 tasks
