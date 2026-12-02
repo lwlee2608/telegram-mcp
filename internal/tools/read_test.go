@@ -59,6 +59,9 @@ func (f *fakeBot) post(chat int64, typ, from, text string) {
 		u.ChannelPost = m
 	} else {
 		m.From = &telegram.User{ID: 100, FirstName: from}
+		if typ == "private" {
+			m.From.ID, m.Chat.Title = chat, ""
+		}
 		u.Message = m
 	}
 	f.queue = append(f.queue, u)
@@ -271,6 +274,11 @@ func runSetup(t *testing.T, dir, baseURL, code string) error {
 	return setup.Run(context.Background(), setup.Options{ConfigDir: dir, BaseURL: baseURL, Out: io.Discard, Wait: 300 * time.Millisecond, Group: true, Code: code})
 }
 
+func runOwnerSetup(t *testing.T, dir, baseURL, code string) error {
+	t.Helper()
+	return setup.Run(context.Background(), setup.Options{ConfigDir: dir, BaseURL: baseURL, Out: io.Discard, Wait: 300 * time.Millisecond, Owner: true, Code: code})
+}
+
 func TestReadReturnsGroupMessageSetupConsumed(t *testing.T) {
 	api := newFakeBot(t)
 	dir := setupDir(t, group)
@@ -331,4 +339,62 @@ func TestReadConcurrentReadersNeitherDropNorDuplicate(t *testing.T) {
 	if got := lines(read(t, connect(t, dir, api.srv.URL), map[string]any{"count": 100})); got != strings.Join(want, " | ") {
 		t.Fatalf("got %q", got)
 	}
+}
+
+func checkOwnerDMs(t *testing.T, api *fakeBot, dir string) {
+	t.Helper()
+	cfg, _ := config.Load(dir)
+	if cfg.Owner == nil || cfg.Owner.ID != 42 {
+		t.Fatalf("owner = %+v", cfg.Owner)
+	}
+	api.post(42, "private", "Jason", "hi bot")
+	api.post(43, "private", "Eve", "hi from eve")
+	api.post(-2, "supergroup", "Ann", "hello team")
+	call := connect(t, dir, api.srv.URL)
+
+	out := read(t, call, nil)
+	if got := lines(out); got != "Jason: hi bot | Ann: hello team" {
+		t.Fatalf("got %q", got)
+	}
+	if out.Messages[0].Chat != "42 (Jason)" {
+		t.Fatalf("chat = %q", out.Messages[0].Chat)
+	}
+	if got := lines(read(t, call, map[string]any{"chat": "42"})); got != "Jason: hi bot" {
+		t.Fatalf("DM = %q", got)
+	}
+	if res := call("read_messages", map[string]any{"chat": "43"}); !res.IsError {
+		t.Fatal("read a DM from another account")
+	}
+	if res := call("send_message", map[string]any{"chat": "42", "text": "x"}); !res.IsError {
+		t.Fatal("posted to the owner's DM")
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "messages.json"))
+	if strings.Contains(string(data), "hi from eve") {
+		t.Fatal("stored a DM from another account")
+	}
+}
+
+func TestReadOwnerDMs(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, group)
+	api.post(42, "private", "Jason", "/connect 424242")
+	if err := runOwnerSetup(t, dir, api.srv.URL, "424242"); err != nil {
+		t.Fatal(err)
+	}
+	checkOwnerDMs(t, api, dir)
+}
+
+func TestReadOwnerDMConnectConsumedByRead(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, group)
+	api.post(42, "private", "Jason", "/connect 424242")
+	api.post(43, "private", "Eve", "/connect 111111")
+
+	if got := lines(read(t, connect(t, dir, api.srv.URL), nil)); got != "" || api.pending() != 0 {
+		t.Fatalf("got %q, pending %d", got, api.pending())
+	}
+	if err := runOwnerSetup(t, dir, api.srv.URL, "424242"); err != nil {
+		t.Fatal(err)
+	}
+	checkOwnerDMs(t, api, dir)
 }

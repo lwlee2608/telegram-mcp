@@ -18,6 +18,62 @@ func msg(chat, id int64, text string) telegram.Update {
 	return telegram.Update{Message: &telegram.Message{MessageID: id, Date: id, Chat: telegram.Chat{ID: chat, Type: "supergroup"}, Text: text}}
 }
 
+func privateMsg(from, id int64, text string) telegram.Update {
+	u := msg(from, id, text)
+	u.Message.Chat = telegram.Chat{ID: from, Type: "private", Title: "chat title"}
+	u.Message.From = &telegram.User{ID: from, FirstName: "U"}
+	u.Message.Caption = "extra"
+	return u
+}
+
+func TestStoreDMConnectsSkipDamagedEntries(t *testing.T) {
+	s := Store{Dir: t.TempDir(), Bot: "news_bot"}
+	if err := os.WriteFile(filepath.Join(s.Dir, "messages.json"), []byte(`{"chats":{},"dm_connects":[{"update_id":1},{"update_id":2,"message":{"message_id":1,"chat":{"id":5,"type":"private"},"text":"/connect 1111"}}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add([]telegram.Update{privateMsg(7, 1, "/connect 2222")}, allowAll); err != nil {
+		t.Fatal(err)
+	}
+	if connects, _ := s.Connects(); len(connects) != 1 || connects[0].Message.From.ID != 7 {
+		t.Fatalf("connects = %+v", connects)
+	}
+}
+
+func TestStoreDMConnectsLimited(t *testing.T) {
+	s := Store{Dir: t.TempDir(), Bot: "news_bot"}
+	batch := []telegram.Update{msg(-1, 1, "/connect 424242"), privateMsg(7, 1, "/connect abcd"), privateMsg(7, 2, "/connect 12"), privateMsg(7, 3, "/connect 1111"), privateMsg(7, 4, "/connect 2222")}
+	for i := int64(100); i < 130; i++ {
+		batch = append(batch, privateMsg(i, 1, "/connect 9999"))
+	}
+	if err := s.Add(batch, func(int64) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	connects, _ := s.Connects()
+	if len(connects) != 1+keepDMs || connects[0].Message.Chat.ID != -1 {
+		t.Fatalf("connects = %d, first %+v", len(connects), connects[0].Message)
+	}
+
+	if err := s.Add([]telegram.Update{privateMsg(7, 3, "/connect 1111"), privateMsg(7, 4, "/connect 2222")}, func(int64) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	connects, _ = s.Connects()
+	var mine []string
+	for _, u := range connects[1:] {
+		if u.Message.From.ID == 7 {
+			mine = append(mine, u.Message.Text)
+		}
+	}
+	if fmt.Sprint(mine) != "[/connect 2222]" {
+		t.Fatalf("kept from one sender = %v", mine)
+	}
+	data, _ := os.ReadFile(filepath.Join(s.Dir, "messages.json"))
+	for _, leak := range []string{"chat title", "extra"} {
+		if strings.Contains(string(data), leak) {
+			t.Fatalf("kept %q: %s", leak, data)
+		}
+	}
+}
+
 func texts(t *testing.T, s Store, chats ...int64) []string {
 	t.Helper()
 	msgs, err := s.Messages(chats, 1000)
@@ -64,26 +120,34 @@ func TestStoreDedupesAndAppliesEdits(t *testing.T) {
 	}
 }
 
-func TestStoreSkipsChatsNotAllowedButKeepsConnects(t *testing.T) {
+func TestStoreSkipsChatsNotAllowedButKeepsConnectsIncludingDM(t *testing.T) {
 	s := Store{Dir: t.TempDir(), Bot: "news_bot"}
-	dm := msg(5, 3, "/connect 424242")
-	dm.Message.Chat.Type = "private"
-	err := s.Add([]telegram.Update{msg(-1, 1, "secret"), msg(-1, 2, "/connect@NEWS_bot 424242"), msg(-3, 1, "/connect@other_bot 424242"), msg(-3, 2, "/connect 424242 now"), dm, msg(-2, 1, "ok")}, func(id int64) bool { return id == -2 })
+	dm, other := privateMsg(5, 3, "/connect 424242"), privateMsg(6, 4, "hi bot")
+	err := s.Add([]telegram.Update{msg(-1, 1, "secret"), msg(-1, 2, "/connect@NEWS_bot 424242"), msg(-3, 1, "/connect@other_bot 424242"), msg(-3, 2, "/connect 424242 now"), dm, other, msg(-2, 1, "ok")}, func(id int64) bool { return id == -2 })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(texts(t, s, -1, -2, 5)); got != "[ok]" {
+	if got := fmt.Sprint(texts(t, s, -1, -2, 5, 6)); got != "[ok]" {
 		t.Fatalf("got %s", got)
 	}
 	connects, _ := s.Connects()
-	if len(connects) != 1 || connects[0].Message.Chat.ID != -1 {
+	if len(connects) != 2 || connects[0].Message.Chat.ID != -1 || connects[1].Message.Chat.ID != 5 {
 		t.Fatalf("connects = %+v", connects)
 	}
-	if err := s.ClearConnects(); err != nil {
+	if err := s.ClearConnects(true); err != nil {
 		t.Fatal(err)
 	}
-	if connects, _ := s.Connects(); len(connects) != 0 {
-		t.Fatalf("connects = %+v", connects)
+	if connects, _ := s.Connects(); len(connects) != 1 || connects[0].Message.Chat.ID != -1 {
+		t.Fatalf("after clearing DMs = %+v", connects)
+	}
+	if err := s.Add([]telegram.Update{dm}, allowAll); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearConnects(false); err != nil {
+		t.Fatal(err)
+	}
+	if connects, _ := s.Connects(); len(connects) != 1 || connects[0].Message.Chat.ID != 5 {
+		t.Fatalf("after clearing chats = %+v", connects)
 	}
 }
 

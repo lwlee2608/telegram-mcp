@@ -96,6 +96,18 @@ func ConnectCode(text, bot string) (code string, ok bool) {
 	return "", false
 }
 
+func ValidCode(code string) bool {
+	if len(code) < 4 || len(code) > 10 {
+		return false
+	}
+	for _, r := range code {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 type Message struct {
 	MessageID       int64  `json:"message_id"`
 	Date            int64  `json:"date,omitempty"`

@@ -19,6 +19,7 @@ const (
 	fileName     = "messages.json"
 	keepPerChat  = 500
 	keepConnects = 100
+	keepDMs      = 10
 )
 
 var ErrBusy = errors.New("another telegram-mcp process is reading the bot's updates")
@@ -32,18 +33,14 @@ type Message struct {
 }
 
 type data struct {
-	Chats    map[int64][]Message `json:"chats"`
-	Connects []telegram.Update   `json:"connects,omitempty"`
+	Chats      map[int64][]Message `json:"chats"`
+	Connects   []telegram.Update   `json:"connects,omitempty"`
+	DMConnects []telegram.Update   `json:"dm_connects,omitempty"`
 }
 
 type Store struct {
 	Dir string
 	Bot string
-}
-
-func (s Store) isConnect(text string) bool {
-	_, ok := telegram.ConnectCode(text, s.Bot)
-	return ok
 }
 
 // LockPoll guards getUpdates: Telegram allows one poller per bot, and updates
@@ -94,8 +91,12 @@ func (s Store) Add(updates []telegram.Update, allowed func(int64) bool) error {
 			if m == nil {
 				continue
 			}
-			if (u.Message != nil || u.ChannelPost != nil) && m.Chat.Type != "private" && s.isConnect(m.Text) {
-				d.Connects = last(append(d.Connects, u), keepConnects)
+			if code, ok := telegram.ConnectCode(m.Text, s.Bot); ok && (u.Message != nil || u.ChannelPost != nil) {
+				if m.Chat.Type != "private" {
+					d.Connects = last(append(d.Connects, u), keepConnects)
+				} else if m.From != nil && telegram.ValidCode(code) {
+					d.addDMConnect(u.UpdateID, m, code)
+				}
 			}
 			if text := m.Content(); text != "" && allowed(m.Chat.ID) {
 				d.put(m.Chat.ID, Message{ID: m.MessageID, Date: m.Date, From: m.Sender(), Text: text})
@@ -104,13 +105,35 @@ func (s Store) Add(updates []telegram.Update, allowed func(int64) bool) error {
 	})
 }
 
-func (s Store) Connects() ([]telegram.Update, error) {
-	d, err := s.load()
-	return d.Connects, err
+// A DM /connect comes from anyone who knows the bot, so keep only what setup
+// needs, one per sender, apart from group and channel connects.
+func (d *data) addDMConnect(updateID int64, m *telegram.Message, code string) {
+	from := telegram.User{ID: m.From.ID, Username: m.From.Username, FirstName: m.From.FirstName, LastName: m.From.LastName}
+	d.DMConnects = slices.DeleteFunc(d.DMConnects, func(u telegram.Update) bool {
+		return u.Message == nil || u.Message.From == nil || u.Message.From.ID == from.ID
+	})
+	d.DMConnects = last(append(d.DMConnects, telegram.Update{UpdateID: updateID, Message: &telegram.Message{
+		MessageID: m.MessageID, Chat: telegram.Chat{ID: m.Chat.ID, Type: m.Chat.Type}, From: &from, Text: "/connect " + code,
+	}}), keepDMs)
 }
 
-func (s Store) ClearConnects() error {
-	return s.update(func(d *data) { d.Connects = nil })
+func (s Store) Connects() ([]telegram.Update, error) {
+	d, err := s.load()
+	return append(d.Connects, d.DMConnects...), err
+}
+
+func (s Store) DeleteChat(id int64) error {
+	return s.update(func(d *data) { delete(d.Chats, id) })
+}
+
+func (s Store) ClearConnects(dm bool) error {
+	return s.update(func(d *data) {
+		if dm {
+			d.DMConnects = nil
+		} else {
+			d.Connects = nil
+		}
+	})
 }
 
 func (s Store) Messages(chats []int64, count int) ([]Message, error) {

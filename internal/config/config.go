@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -28,6 +29,7 @@ func (c Chat) String() string {
 
 type Config struct {
 	AllowedChats []Chat `json:"allowed_chats"`
+	Owner        *Chat  `json:"owner,omitempty"`
 }
 
 func Dir() (string, error) {
@@ -85,6 +87,14 @@ func (c *Config) Remove(id int64) {
 
 func (c Config) Allowed(id int64) bool {
 	return c.index(id) >= 0
+}
+
+func (c Config) Readable() Config {
+	chats := slices.Clone(c.AllowedChats)
+	if c.Owner != nil {
+		chats = append(chats, *c.Owner)
+	}
+	return Config{AllowedChats: chats}
 }
 
 func (c Config) index(id int64) int {

@@ -551,6 +551,166 @@ func TestRunGivenCodeFoundInBacklog(t *testing.T) {
 	}
 }
 
+func dm(from int64, name, text string) telegram.Update {
+	u := post(from, "private", text)
+	u.Message.From = &telegram.User{ID: from, FirstName: name, Username: strings.ToLower(name)}
+	return u
+}
+
+func TestRunOwnerDM(t *testing.T) {
+	api := newFakeAPI(t, nil, []telegram.Update{dm(43, "Eve", "/connect 111111"), dm(43, "Eve", "hi bot"), dm(42, "Jason", "/connect 424242"), dm(42, "Jason", "hello")})
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Code = "424242"
+	r.opts.Owner = true
+
+	start := time.Now()
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("kept waiting after the owner DM")
+	}
+	cfg, _ := config.Load(r.opts.ConfigDir)
+	if cfg.Owner == nil || cfg.Owner.ID != 42 || cfg.Owner.String() != "@jason (Jason)" || len(cfg.AllowedChats) != 0 {
+		t.Fatalf("config = %+v", cfg)
+	}
+	if len(r.opened) != 0 || strings.Contains(r.out.String(), "startchannel") {
+		t.Fatalf("owner run offered a chat link:\n%s", r.out.String())
+	}
+	for _, want := range []string{"/connect 424242", "Owner recorded: @jason (Jason)"} {
+		if !strings.Contains(r.out.String(), want) {
+			t.Fatalf("missing %q in:\n%s", want, r.out.String())
+		}
+	}
+	st := store.Store{Dir: r.opts.ConfigDir}
+	if msgs, _ := st.Messages([]int64{42}, 1); len(msgs) != 1 || msgs[0].Text != "hello" {
+		t.Fatalf("owner DM = %+v", msgs)
+	}
+	if msgs, _ := st.Messages([]int64{43}, 10); len(msgs) != 0 {
+		t.Fatalf("stored = %+v", msgs)
+	}
+
+	opts := StatusOptions{ConfigDir: r.opts.ConfigDir, BaseURL: api.srv.URL, Out: &bytes.Buffer{}}
+	_ = Status(context.Background(), opts)
+	if !strings.Contains(opts.Out.(*bytes.Buffer).String(), "Reads DMs from: @jason (Jason)") {
+		t.Fatalf("status:\n%s", opts.Out)
+	}
+}
+
+func TestRunOwnerDMFromTwoAccountsRecordsNone(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{dm(42, "Jason", "/connect 424242"), dm(66, "Mallory", "/connect 424242")}, nil)
+	r := newRun(t, api, token)
+	r.opts.Code = "424242"
+	r.opts.Owner = true
+	old := config.Chat{ID: 41, Title: "Old", Type: "private"}
+	_ = config.Save(r.opts.ConfigDir, config.Config{Owner: &old})
+
+	err := Run(context.Background(), r.opts)
+	if err == nil || !strings.Contains(err.Error(), "no owner recorded") || !strings.Contains(err.Error(), "new code") {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(r.out.String(), "more than one account: @jason (Jason), @mallory (Mallory)") {
+		t.Fatalf("output:\n%s", r.out.String())
+	}
+	if cfg, _ := config.Load(r.opts.ConfigDir); cfg.Owner == nil || *cfg.Owner != old {
+		t.Fatalf("owner = %+v", cfg.Owner)
+	}
+}
+
+func TestRunOwnerCodePostedInChatRecordsNone(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		queue, onWait []telegram.Update
+	}{
+		{"backlog", []telegram.Update{post(-7, "group", "/connect@news_bot 424242"), dm(66, "Mallory", "/connect 424242")}, nil},
+		{"wait", nil, []telegram.Update{post(-1001, "channel", "/connect 424242"), dm(66, "Mallory", "/connect 424242")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeAPI(t, tc.queue, tc.onWait)
+			r := newRun(t, api, token)
+			r.opts.Wait = 5 * time.Second
+			r.opts.Code = "424242"
+			r.opts.Owner = true
+
+			err := Run(context.Background(), r.opts)
+			if err == nil || !strings.Contains(err.Error(), "posted in a group or channel") || !strings.Contains(err.Error(), "new code") {
+				t.Fatalf("err = %v", err)
+			}
+			if cfg, _ := config.Load(r.opts.ConfigDir); cfg.Owner != nil {
+				t.Fatalf("owner = %+v", cfg.Owner)
+			}
+			if msgs, _ := (store.Store{Dir: r.opts.ConfigDir}).Messages([]int64{66}, 10); len(msgs) != 0 {
+				t.Fatalf("stored = %+v", msgs)
+			}
+		})
+	}
+}
+
+func TestRunOwnerChanged(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{dm(42, "Jason", "/connect 424242"), dm(42, "Jason", "/connect 424242")}, nil)
+	r := newRun(t, api, token)
+	r.opts.Code = "424242"
+	r.opts.Owner = true
+	_ = config.Save(r.opts.ConfigDir, config.Config{Owner: &config.Chat{ID: 41, Title: "Old", Type: "private"}})
+	st := store.Store{Dir: r.opts.ConfigDir}
+	if err := st.Add([]telegram.Update{dm(41, "Old", "old secret"), post(-5, "supergroup", "group talk")}, func(int64) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.out.String(), "Owner changed from 41 (Old) to @jason (Jason)") {
+		t.Fatalf("output:\n%s", r.out.String())
+	}
+	if cfg, _ := config.Load(r.opts.ConfigDir); cfg.Owner == nil || cfg.Owner.ID != 42 {
+		t.Fatalf("owner = %+v", cfg.Owner)
+	}
+	if msgs, _ := st.Messages([]int64{41}, 10); len(msgs) != 0 {
+		t.Fatalf("old owner's DMs kept: %+v", msgs)
+	}
+	if msgs, _ := st.Messages([]int64{-5}, 10); len(msgs) != 1 {
+		t.Fatalf("group messages = %+v", msgs)
+	}
+}
+
+func TestRunWithoutOwnerFlagIgnoresDMs(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{dm(42, "Jason", "/connect 424242")}, []telegram.Update{memberIn(-6, "supergroup", "member")})
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Code = "424242"
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := config.Load(r.opts.ConfigDir)
+	if cfg.Owner != nil || len(cfg.AllowedChats) != 1 || cfg.AllowedChats[0].ID != -6 {
+		t.Fatalf("config = %+v", cfg)
+	}
+	if connects, _ := (store.Store{Dir: r.opts.ConfigDir}).Connects(); len(connects) != 1 || connects[0].Message.Chat.ID != 42 {
+		t.Fatalf("pending DM connect not kept: %+v", connects)
+	}
+}
+
+func TestRunOwnerIgnoresChats(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{post(-7, "group", "/connect@news_bot 111111")}, []telegram.Update{memberIn(-6, "supergroup", "member")})
+	r := newRun(t, api, token)
+	r.opts.Code = "424242"
+	r.opts.Owner = true
+
+	err := Run(context.Background(), r.opts)
+	if err == nil || !strings.Contains(err.Error(), "no DM with the code arrived") {
+		t.Fatalf("err = %v", err)
+	}
+	if cfg, _ := config.Load(r.opts.ConfigDir); cfg.Owner != nil || len(cfg.AllowedChats) != 0 {
+		t.Fatalf("config = %+v", cfg)
+	}
+	if connects, _ := (store.Store{Dir: r.opts.ConfigDir}).Connects(); len(connects) != 1 || connects[0].Message.Chat.ID != -7 {
+		t.Fatalf("pending group connect not kept: %+v", connects)
+	}
+}
+
 func TestRunRandomCodeIgnoresBacklog(t *testing.T) {
 	api := newFakeAPI(t, []telegram.Update{post(-7, "group", "/connect@news_bot 424242")}, nil)
 	r := newRun(t, api, token)
