@@ -500,6 +500,22 @@ func TestSendMessageToUpgradedGroupMigratesAndRetries(t *testing.T) {
 	}
 }
 
+func TestSendMessageMigrationWhileSetupWaitsSaysRetry(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, config.Chat{ID: -5, Title: "Dota", Type: "group"})
+	api.migrated[-5] = -1005
+	unlock, err := store.Store{Dir: dir}.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	res := connect(t, dir, api.srv.URL)("send_message", map[string]any{"chat": "-5", "text": "hi"})
+	if !res.IsError || !strings.Contains(text(res), "was upgraded to a supergroup with id -1005") || !strings.Contains(text(res), "retry after") {
+		t.Fatalf("result = %v %q", res.IsError, text(res))
+	}
+}
+
 func TestReadMigrationFromChatNotAllowedChangesNothing(t *testing.T) {
 	api := newFakeBot(t)
 	dir := setupDir(t, group)

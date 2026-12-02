@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"time"
@@ -168,6 +169,9 @@ func migrate(ctx context.Context, st store.Store, configDir string, from, to int
 	lockCtx, cancel := context.WithTimeout(ctx, pollLockWait)
 	defer cancel()
 	unlock, err := st.LockPoll(lockCtx)
+	if errors.Is(err, store.ErrBusy) {
+		return config.Chat{}, fmt.Errorf("group %d was upgraded to a supergroup with id %d, but setup or another read holds the config; retry after it ends: %w", from, to, err)
+	}
 	if err != nil {
 		return config.Chat{}, err
 	}
