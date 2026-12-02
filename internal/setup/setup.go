@@ -37,12 +37,12 @@ type Options struct {
 }
 
 func Run(ctx context.Context, opts Options) error {
-	store := secret.Store{Dir: opts.ConfigDir}
-	current, err := store.Load()
+	secrets := secret.Store{Dir: opts.ConfigDir}
+	current, err := secrets.Load()
 	if err != nil {
 		return err
 	}
-	stored, err := store.LoadStored()
+	stored, err := secrets.LoadStored()
 	if err != nil {
 		return err
 	}
@@ -65,7 +65,7 @@ func Run(ctx context.Context, opts Options) error {
 				fmt.Fprintf(opts.Out, "! Bot changed from @%s to @%s\n", old.Username, bot.Username)
 			}
 		}
-		location, err := store.Save(token)
+		location, err := secrets.Save(token)
 		if err != nil {
 			return err
 		}
@@ -76,8 +76,13 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
-	if changed := prune(ctx, client, bot, &cfg, opts.Out); changed {
-		if err := config.Save(opts.ConfigDir, cfg); err != nil {
+	st := store.Store{Dir: opts.ConfigDir, Bot: bot.Username}
+	edits, err := prune(ctx, client, bot, cfg, st, opts.Out)
+	if err != nil {
+		return err
+	}
+	if len(edits) > 0 {
+		if cfg, err = savePruned(ctx, st, opts.ConfigDir, edits); err != nil {
 			return err
 		}
 	}
@@ -138,17 +143,21 @@ func readToken(opts Options, stored string) (string, error) {
 	return token, nil
 }
 
-func prune(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, out io.Writer) (changed bool) {
-	for _, chat := range slices.Clone(cfg.AllowedChats) {
+type edit struct {
+	id   int64
+	chat *config.Chat
+}
+
+func prune(ctx context.Context, client *telegram.Client, bot telegram.User, cfg config.Config, st store.Store, out io.Writer) ([]edit, error) {
+	var edits []edit
+	for _, chat := range cfg.AllowedChats {
 		old := chat
 		state, reason := check(ctx, client, bot, &chat)
 		if chat.ID != old.ID {
-			cfg.Remove(old.ID)
+			if err := st.MoveChat(old.ID, chat.ID); err != nil {
+				return nil, err
+			}
 			fmt.Fprintf(out, "✓ Group %d was upgraded to a supergroup; new id %d saved\n", old.ID, chat.ID)
-		}
-		if chat != old {
-			cfg.Add(chat)
-			changed = true
 		}
 		switch state {
 		case canPost:
@@ -156,14 +165,45 @@ func prune(ctx context.Context, client *telegram.Client, bot telegram.User, cfg 
 		case cannotPost:
 			fmt.Fprintf(out, "! Cannot post: %s: %s\n", chat, reason)
 		case gone:
-			cfg.Remove(chat.ID)
-			changed = true
 			fmt.Fprintf(out, "✗ Removed: %s: %s\n", chat, reason)
 		case unknown:
 			fmt.Fprintf(out, "! Could not check: %s: %s\n", chat, reason)
 		}
+		if state == gone {
+			edits = append(edits, edit{old.ID, nil})
+		} else if chat != old {
+			edits = append(edits, edit{old.ID, &chat})
+		}
 	}
-	return changed
+	return edits, nil
+}
+
+// A read may have changed the config while prune checked the chats, so apply
+// prune's edits to the config as it is under the poll lock.
+func savePruned(ctx context.Context, st store.Store, dir string, edits []edit) (config.Config, error) {
+	lockCtx, cancel := context.WithTimeout(ctx, lockWait)
+	unlock, err := st.LockPoll(lockCtx)
+	cancel()
+	if err != nil {
+		return config.Config{}, err
+	}
+	defer unlock()
+	cfg, err := config.Load(dir)
+	if err != nil {
+		return cfg, err
+	}
+	for _, e := range edits {
+		if !cfg.Allowed(e.id) {
+			continue
+		}
+		if e.chat == nil || e.chat.ID != e.id {
+			cfg.Remove(e.id)
+		}
+		if e.chat != nil {
+			cfg.Add(*e.chat)
+		}
+	}
+	return cfg, config.Save(dir, cfg)
 }
 
 func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, opts Options) ([]config.Chat, error) {
@@ -182,9 +222,8 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 	if *cfg, err = config.Load(opts.ConfigDir); err != nil {
 		return nil, err
 	}
-	readable := cfg.Readable()
 
-	offset, err := st.Pull(ctx, client, readable.Allowed)
+	offset, err := st.Pull(ctx, client, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -242,10 +281,10 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		}
 		updates = append(updates, batch...)
 		done = match()
-		allowed := func(id int64) bool {
-			return readable.Allowed(id) || !leaked && len(owners) == 1 && owners[0].ID == id || slices.ContainsFunc(found, func(c config.Chat) bool { return c.ID == id })
+		also := func(id int64) bool {
+			return !leaked && len(owners) == 1 && owners[0].ID == id || slices.ContainsFunc(found, func(c config.Chat) bool { return c.ID == id })
 		}
-		if err := st.Add(batch, allowed); err != nil {
+		if err := st.AddBatch(batch, cfg, also); err != nil {
 			return nil, err
 		}
 		offset = batch[len(batch)-1].UpdateID + 1

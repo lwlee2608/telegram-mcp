@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lwlee2608/telegram-mcp/internal/config"
 	"github.com/lwlee2608/telegram-mcp/internal/telegram"
 )
 
@@ -203,5 +204,33 @@ func TestStoreConcurrentAddsKeepEveryMessage(t *testing.T) {
 	wg.Wait()
 	if got := texts(t, s, -1); len(got) != 20 {
 		t.Fatalf("kept %d of 20", len(got))
+	}
+}
+
+func TestStoreMigrateKeepsHistoryWhenIDsClash(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	var old []telegram.Update
+	for i := int64(1); i <= 500; i++ {
+		old = append(old, msg(-5, i, fmt.Sprint(i)))
+	}
+	if err := s.Add(old, allowAll); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{AllowedChats: []config.Chat{{ID: -5, Title: "G", Type: "group"}}}
+	notice := telegram.Update{Message: &telegram.Message{MessageID: 501, Date: 600, Chat: telegram.Chat{ID: -5, Type: "group"}, MigrateTo: -1005}}
+	next := msg(-1005, 1, "new")
+	next.Message.Date = 700
+
+	if err := s.AddBatch([]telegram.Update{notice, next}, cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := texts(t, s, -1005); len(got) != 500 || got[0] != "2" || got[499] != "new" {
+		t.Fatalf("kept %d: %v", len(got), got[len(got)-2:])
+	}
+	if got := texts(t, s, -5); len(got) != 0 {
+		t.Fatalf("old chat kept %d", len(got))
+	}
+	if saved, _ := config.Load(s.Dir); !saved.Allowed(-1005) || saved.Allowed(-5) {
+		t.Fatalf("saved = %+v", saved)
 	}
 }

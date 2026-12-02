@@ -398,3 +398,79 @@ func TestReadOwnerDMConnectConsumedByRead(t *testing.T) {
 	}
 	checkOwnerDMs(t, api, dir)
 }
+
+func (f *fakeBot) migrate(from, to int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, m := range []*telegram.Message{
+		{Chat: telegram.Chat{ID: from, Type: "group", Title: "T"}, MigrateTo: to},
+		{Chat: telegram.Chat{ID: to, Type: "supergroup", Title: "T"}, MigrateFrom: from},
+	} {
+		f.nextID++
+		m.MessageID, m.Date = f.nextID, f.tick()
+		f.queue = append(f.queue, telegram.Update{UpdateID: f.nextID, Message: m})
+	}
+}
+
+func TestReadMigratedGroupKeepsHistory(t *testing.T) {
+	for _, batch := range []int{100, 1} {
+		t.Run(fmt.Sprint("batch ", batch), func(t *testing.T) {
+			api := newFakeBot(t)
+			api.batch = batch
+			dir := setupDir(t, config.Chat{ID: -5, Title: "Dota", Username: "dota", Type: "group"})
+			call := connect(t, dir, api.srv.URL)
+			api.post(-5, "group", "Ann", "before")
+			read(t, call, nil)
+
+			want := "Ann: before | Bob: first in supergroup | Ann: after"
+			if batch > 1 {
+				api.post(-1005, "supergroup", "Bob", "first in supergroup")
+				api.migrate(-5, -1005)
+			} else {
+				api.migrate(-5, -1005)
+				api.post(-1005, "supergroup", "Bob", "first in supergroup")
+			}
+			api.post(-1005, "supergroup", "Ann", "after")
+			out := read(t, call, nil)
+			if got := lines(out); got != want || out.Note != "" {
+				t.Fatalf("got %q note %q", got, out.Note)
+			}
+			if out.Messages[0].Chat != "@dota (Dota)" {
+				t.Fatalf("chat = %q", out.Messages[0].Chat)
+			}
+			cfg, _ := config.Load(dir)
+			if len(cfg.AllowedChats) != 1 || cfg.AllowedChats[0] != (config.Chat{ID: -1005, Title: "Dota", Username: "dota", Type: "supergroup"}) {
+				t.Fatalf("allowed = %+v", cfg.AllowedChats)
+			}
+
+			api.post(-1005, "supergroup", "Ann", "later")
+			if got := lines(read(t, call, map[string]any{"chat": "-1005"})); got != want+" | Ann: later" {
+				t.Fatalf("later = %q", got)
+			}
+			for _, chat := range []string{"-1005", "@dota", ""} {
+				if res := call("send_message", map[string]any{"chat": chat, "text": "hi"}); res.IsError {
+					t.Fatalf("send to %q: %s", chat, text(res))
+				}
+			}
+		})
+	}
+}
+
+func TestReadMigrationFromChatNotAllowedChangesNothing(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, group)
+	before, _ := os.ReadFile(filepath.Join(dir, "config.json"))
+	api.migrate(-7, -1007)
+	api.post(-1007, "supergroup", "Eve", "not allowed")
+	api.post(-2, "supergroup", "Ann", "hello team")
+
+	if got := lines(read(t, connect(t, dir, api.srv.URL), nil)); got != "Ann: hello team" {
+		t.Fatalf("got %q", got)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, "config.json")); string(after) != string(before) {
+		t.Fatalf("config changed:\n%s", after)
+	}
+	if msgs, _ := (store.Store{Dir: dir}).Messages([]int64{-7, -1007}, 10); len(msgs) != 0 {
+		t.Fatalf("stored = %+v", msgs)
+	}
+}

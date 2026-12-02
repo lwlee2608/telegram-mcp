@@ -877,3 +877,61 @@ func TestRunCheckEdgeCases(t *testing.T) {
 		}
 	}
 }
+
+func basicGroup(t *testing.T, r *run) store.Store {
+	t.Helper()
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -10, Title: "Basic", Username: "basic", Type: "group"}}})
+	st := store.Store{Dir: r.opts.ConfigDir}
+	old := post(-10, "group", "before the upgrade")
+	old.Message.MessageID, old.Message.Date = 7, 1
+	if err := st.Add([]telegram.Update{old}, func(int64) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func TestRunUpgradeInPruneKeepsHistory(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	api.migrated[-10] = -1000010
+	api.members[-1000010] = telegram.ChatMember{Status: "member"}
+	r := newRun(t, api, token)
+	r.opts.NoWait = true
+	st := basicGroup(t, r)
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if a := r.allowed(); len(a) != 1 || a[0] != (config.Chat{ID: -1000010, Title: "Basic", Username: "basic", Type: "supergroup"}) {
+		t.Fatalf("allowed = %+v", a)
+	}
+	if msgs, _ := st.Messages([]int64{-1000010}, 10); len(msgs) != 1 || msgs[0].Text != "before the upgrade" {
+		t.Fatalf("stored = %+v", msgs)
+	}
+}
+
+func TestRunMigrationDuringWaitKeepsGroup(t *testing.T) {
+	wait := []telegram.Update{post(-1000010, "supergroup", "after the upgrade"), post(-10, "group", ""), post(-1000010, "supergroup", ""), memberIn(-6, "supergroup", "member")}
+	wait[0].Message.MessageID, wait[0].Message.Date = 2, 2
+	wait[1].Message.MigrateTo, wait[2].Message.MigrateFrom = -1000010, -10
+	api := newFakeAPI(t, nil, wait)
+	api.members[-10] = telegram.ChatMember{Status: "member"}
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Group = true
+	st := basicGroup(t, r)
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, c := range r.allowed() {
+		ids = append(ids, c.ID)
+	}
+	if fmt.Sprint(ids) != "[-1000010 -6]" {
+		t.Fatalf("allowed = %v\n%s", ids, r.out.String())
+	}
+	msgs, _ := st.Messages([]int64{-1000010}, 10)
+	if len(msgs) != 2 || msgs[0].Text != "before the upgrade" || msgs[1].Text != "after the upgrade" {
+		t.Fatalf("stored = %+v", msgs)
+	}
+}

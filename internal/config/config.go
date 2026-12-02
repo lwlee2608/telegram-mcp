@@ -85,6 +85,18 @@ func (c *Config) Remove(id int64) {
 	}
 }
 
+func (c *Config) Migrate(from, to int64) bool {
+	i := c.index(from)
+	if i < 0 || to == 0 || to == from {
+		return false
+	}
+	chat := c.AllowedChats[i]
+	chat.ID, chat.Type = to, "supergroup"
+	c.Remove(from)
+	c.Add(chat)
+	return true
+}
+
 func (c Config) Allowed(id int64) bool {
 	return c.index(id) >= 0
 }
