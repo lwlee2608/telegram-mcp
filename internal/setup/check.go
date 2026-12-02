@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/lwlee2608/telegram-mcp/internal/config"
 	"github.com/lwlee2608/telegram-mcp/internal/secret"
@@ -20,8 +21,9 @@ const (
 	unknown
 )
 
-// Telegram answers 400 "chat not found" or 403 "bot was kicked" when the bot
-// is not in the chat; anything else (network, 429, 5xx) is not an answer.
+// Only 403 ("bot was kicked") or a 400 "... not found" means the bot is not in
+// the chat. A group upgraded to a supergroup answers 400 with its new id.
+// Anything else (network, 429, 5xx, other 400s) is not an answer.
 func check(ctx context.Context, client *telegram.Client, bot telegram.User, chat *config.Chat) (chatState, string) {
 	if chat.Type == "" {
 		if c, err := client.GetChat(ctx, chat.ID); err == nil {
@@ -29,8 +31,14 @@ func check(ctx context.Context, client *telegram.Client, bot telegram.User, chat
 		}
 	}
 	m, err := client.GetChatMember(ctx, chat.ID, bot.ID)
-	if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && (apiErr.Code == 400 || apiErr.Code == 403) {
-		return gone, fmt.Sprintf("@%s is not in it (%s)", bot.Username, apiErr.Description)
+	if apiErr, ok := errors.AsType[*telegram.APIError](err); ok {
+		switch {
+		case apiErr.MigrateTo != 0 && apiErr.MigrateTo != chat.ID:
+			chat.ID, chat.Type = apiErr.MigrateTo, "supergroup"
+			return check(ctx, client, bot, chat)
+		case apiErr.Code == 403 || apiErr.Code == 400 && strings.Contains(strings.ToLower(apiErr.Description), "not found"):
+			return gone, fmt.Sprintf("@%s is not in it (%s)", bot.Username, apiErr.Description)
+		}
 	}
 	if err != nil {
 		return unknown, err.Error()
@@ -94,7 +102,12 @@ func Status(ctx context.Context, opts StatusOptions) error {
 	}
 	ready := 0
 	for _, chat := range cfg.AllowedChats {
-		switch state, reason := check(ctx, client, bot, &chat); state {
+		old := chat.ID
+		state, reason := check(ctx, client, bot, &chat)
+		if chat.ID != old {
+			fmt.Fprintf(opts.Out, "! Group %d was upgraded to a supergroup with id %d; setup saves the new id\n", old, chat.ID)
+		}
+		switch state {
 		case canPost:
 			ready++
 			fmt.Fprintf(opts.Out, "✓ Can post: %s\n", chat)

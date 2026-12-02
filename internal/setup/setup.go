@@ -134,9 +134,13 @@ func readToken(opts Options, stored string) (string, error) {
 
 func prune(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, out io.Writer) (changed bool) {
 	for _, chat := range slices.Clone(cfg.AllowedChats) {
-		typ := chat.Type
+		old := chat
 		state, reason := check(ctx, client, bot, &chat)
-		if chat.Type != typ {
+		if chat.ID != old.ID {
+			cfg.Remove(old.ID)
+			fmt.Fprintf(out, "✓ Group %d was upgraded to a supergroup; new id %d saved\n", old.ID, chat.ID)
+		}
+		if chat != old {
 			cfg.Add(chat)
 			changed = true
 		}

@@ -78,12 +78,16 @@ type response[T any] struct {
 	Result      T      `json:"result"`
 	Description string `json:"description"`
 	ErrorCode   int    `json:"error_code"`
+	Parameters  struct {
+		MigrateToChatID int64 `json:"migrate_to_chat_id"`
+	} `json:"parameters"`
 }
 
 type APIError struct {
 	Method      string
 	Code        int
 	Description string
+	MigrateTo   int64
 }
 
 func (e *APIError) Error() string {
@@ -149,7 +153,7 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 		return fmt.Errorf("telegram %s: unexpected response (HTTP %d)", method, resp.StatusCode)
 	}
 	if !out.OK {
-		return &APIError{Method: method, Code: out.ErrorCode, Description: out.Description}
+		return &APIError{Method: method, Code: out.ErrorCode, Description: out.Description, MigrateTo: out.Parameters.MigrateToChatID}
 	}
 	return json.Unmarshal(out.Result, result)
 }

@@ -102,11 +102,13 @@ type fakeAPI struct {
 	failing  map[int64]bool
 	types    map[int64]string
 	muted    map[int64]bool
+	migrated map[int64]int64
+	bad      map[int64]string
 	methods  []string
 }
 
 func newFakeAPI(t *testing.T, queue, onWait []telegram.Update) *fakeAPI {
-	f := &fakeAPI{members: map[int64]telegram.ChatMember{}, failing: map[int64]bool{}, types: map[int64]string{}, muted: map[int64]bool{}}
+	f := &fakeAPI{members: map[int64]telegram.ChatMember{}, failing: map[int64]bool{}, types: map[int64]string{}, muted: map[int64]bool{}, migrated: map[int64]int64{}, bad: map[int64]string{}}
 	for _, u := range queue {
 		f.push(&f.queue, u)
 	}
@@ -159,6 +161,10 @@ func (f *fakeAPI) handle(w http.ResponseWriter, r *http.Request) {
 	case "getChatMember":
 		m, ok := f.members[p.ChatID]
 		switch {
+		case f.migrated[p.ChatID] != 0:
+			_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":` + fmt.Sprint(f.migrated[p.ChatID]) + `}}`))
+		case f.bad[p.ChatID] != "":
+			_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"` + f.bad[p.ChatID] + `"}`))
 		case f.failing[p.ChatID]:
 			w.WriteHeader(http.StatusBadGateway)
 		case !ok:
@@ -593,5 +599,31 @@ func TestStatus(t *testing.T) {
 	}
 	if api.called("getUpdates") {
 		t.Fatal("status read updates")
+	}
+}
+
+func TestRunCheckEdgeCases(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	api.migrated[-10] = -1000010
+	api.members[-1000010] = telegram.ChatMember{Status: "member"}
+	api.bad[-11] = "Bad Request: something else"
+	r := newRun(t, api, token)
+	r.opts.NoWait = true
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{
+		{ID: -10, Title: "Basic", Type: "group"},
+		{ID: -11, Title: "Odd", Type: "group"},
+	}})
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	a := r.allowed()
+	if len(a) != 2 || a[0].ID != -11 || a[1].ID != -1000010 || a[1].Type != "supergroup" {
+		t.Fatalf("allowed = %+v\n%s", a, r.out.String())
+	}
+	for _, want := range []string{"new id -1000010 saved", "Can post: -1000010 (Basic)", "Could not check: -11 (Odd)"} {
+		if !strings.Contains(r.out.String(), want) {
+			t.Fatalf("missing %q in:\n%s", want, r.out.String())
+		}
 	}
 }
