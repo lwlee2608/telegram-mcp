@@ -24,13 +24,15 @@ const (
 	otherToken = "654321:AAH-zyxwvutsrqponmlkjihgfedcba_9876"
 )
 
-func post(id int64, typ string) telegram.Update {
-	return telegram.Update{ChannelPost: &telegram.Message{Chat: telegram.Chat{ID: id, Type: typ, Title: "T"}}}
-}
+var other = telegram.Update{}
 
 func member(id int64, status string) telegram.Update {
+	return memberIn(id, "channel", status)
+}
+
+func memberIn(id int64, typ, status string) telegram.Update {
 	return telegram.Update{MyChatMember: &telegram.ChatMemberUpdated{
-		Chat:          telegram.Chat{ID: id, Type: "channel", Title: "T"},
+		Chat:          telegram.Chat{ID: id, Type: typ, Title: "T"},
 		NewChatMember: telegram.ChatMember{Status: status},
 	}}
 }
@@ -42,12 +44,13 @@ func TestChannels(t *testing.T) {
 		want    []int64
 	}{
 		{"none", nil, nil},
-		{"channel post", []telegram.Update{post(-1, "channel")}, []int64{-1}},
+		{"other update ignored (e.g. channel post)", []telegram.Update{other}, nil},
 		{"bot made admin", []telegram.Update{member(-1, "administrator")}, []int64{-1}},
-		{"group ignored", []telegram.Update{post(-1, "supergroup")}, nil},
-		{"removed after post", []telegram.Update{post(-1, "channel"), member(-1, "left")}, nil},
+		{"bot joined as member only", []telegram.Update{member(-1, "member")}, nil},
+		{"group ignored", []telegram.Update{memberIn(-1, "supergroup", "administrator")}, nil},
+		{"removed after add", []telegram.Update{member(-1, "administrator"), member(-1, "left")}, nil},
 		{"re-added", []telegram.Update{member(-1, "kicked"), member(-1, "administrator")}, []int64{-1}},
-		{"dedup, keeps order", []telegram.Update{post(-2, "channel"), post(-1, "channel"), post(-2, "channel")}, []int64{-2, -1}},
+		{"dedup, keeps order", []telegram.Update{member(-2, "administrator"), member(-1, "administrator"), member(-2, "administrator")}, []int64{-2, -1}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -170,7 +173,7 @@ func (r *run) allowed() []config.Chat {
 }
 
 func TestRunIgnoresBacklog(t *testing.T) {
-	api := newFakeAPI(t, []telegram.Update{member(-1001, "administrator"), post(-1002, "channel")}, nil)
+	api := newFakeAPI(t, []telegram.Update{member(-1001, "administrator"), other}, nil)
 	r := newRun(t, api, token+"\n")
 
 	err := Run(context.Background(), r.opts)
@@ -189,7 +192,7 @@ func TestRunIgnoresBacklog(t *testing.T) {
 }
 
 func TestRunWaitsForBotToBeAdded(t *testing.T) {
-	api := newFakeAPI(t, []telegram.Update{post(-5, "supergroup")}, []telegram.Update{member(-1001, "administrator")})
+	api := newFakeAPI(t, []telegram.Update{memberIn(-5, "supergroup", "administrator")}, []telegram.Update{other, member(-1001, "administrator")})
 	r := newRun(t, api, token)
 	r.opts.Wait = 5 * time.Second
 
@@ -297,5 +300,17 @@ func TestRunSavesEnvToken(t *testing.T) {
 	}
 	if got, _ := (secret.Store{Dir: r.opts.ConfigDir}).LoadStored(); got != token {
 		t.Fatalf("env token not persisted: %q", got)
+	}
+}
+
+func TestRunIgnoresPostsDuringWait(t *testing.T) {
+	api := newFakeAPI(t, nil, []telegram.Update{other})
+	r := newRun(t, api, token)
+
+	if err := Run(context.Background(), r.opts); err == nil {
+		t.Fatal("expected timeout error")
+	}
+	if a := r.allowed(); len(a) != 0 {
+		t.Fatalf("allowed = %+v", a)
 	}
 }

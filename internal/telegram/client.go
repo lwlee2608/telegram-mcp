@@ -55,7 +55,6 @@ type ChatMemberUpdated struct {
 
 type Update struct {
 	UpdateID     int64              `json:"update_id"`
-	ChannelPost  *Message           `json:"channel_post"`
 	MyChatMember *ChatMemberUpdated `json:"my_chat_member"`
 }
 

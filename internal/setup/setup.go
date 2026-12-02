@@ -161,25 +161,15 @@ func Channels(updates []telegram.Update) []config.Chat {
 	active := map[int64]*config.Chat{}
 
 	for _, u := range updates {
-		var chat telegram.Chat
-		in := true
-		switch {
-		case u.ChannelPost != nil:
-			chat = u.ChannelPost.Chat
-		case u.MyChatMember != nil:
-			chat = u.MyChatMember.Chat
-			in = u.MyChatMember.NewChatMember.Status == "administrator"
-		default:
+		if u.MyChatMember == nil || u.MyChatMember.Chat.Type != "channel" {
 			continue
 		}
-		if chat.Type != "channel" {
-			continue
-		}
+		chat := u.MyChatMember.Chat
 		if _, seen := active[chat.ID]; !seen {
 			order = append(order, chat.ID)
 		}
 		active[chat.ID] = nil
-		if in {
+		if u.MyChatMember.NewChatMember.Status == "administrator" {
 			active[chat.ID] = &config.Chat{ID: chat.ID, Title: chat.Title, Username: chat.Username}
 		}
 	}
