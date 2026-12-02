@@ -69,4 +69,4 @@ Logs go to stderr; stdout carries MCP traffic.
 
 Set `version` in `.claude-plugin/plugin.json`, merge, then push the tag `v<version>`. The release workflow checks that the tag matches, runs the tests, and publishes the binaries from `make dist`.
 
-To test the plugin before a release, run `make dist`, then start Claude Code with `TELEGRAM_MCP_RELEASE_URL=file://$PWD/dist claude --plugin-dir .`. Delete `~/.cache/telegram-mcp/<version>` to pick up a new build.
+To test the plugin before a release, run `make dist`, then start Claude Code with `TELEGRAM_MCP_RELEASE_URL=file://$PWD/dist claude --plugin-dir .`. With this variable set, the launcher downloads the build again on each start, into `~/.cache/telegram-mcp/dev/`.

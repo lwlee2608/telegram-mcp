@@ -18,11 +18,16 @@ arm64 | aarch64) arch=arm64 ;;
 esac
 
 dir="${XDG_CACHE_HOME:-$HOME/.cache}/telegram-mcp/$version"
+url="https://github.com/lwlee2608/telegram-mcp/releases/download/v$version"
+if [ -n "${TELEGRAM_MCP_RELEASE_URL:-}" ]; then
+	dir="${XDG_CACHE_HOME:-$HOME/.cache}/telegram-mcp/dev"
+	url=$TELEGRAM_MCP_RELEASE_URL
+	rm -f "$dir/telegram-mcp"
+fi
 bin="$dir/telegram-mcp"
 
 if [ ! -x "$bin" ]; then
 	name="telegram-mcp_${os}_${arch}"
-	url="${TELEGRAM_MCP_RELEASE_URL:-https://github.com/lwlee2608/telegram-mcp/releases/download/v$version}"
 	mkdir -p "$dir"
 	tmp=$(mktemp -d "$dir/.download.XXXXXX")
 	trap 'rm -rf "$tmp"' EXIT
