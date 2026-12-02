@@ -7,8 +7,8 @@
     {
       "name": "telegram-mcp",
       "source": "./",
-      "description": "Post messages to your Telegram channel through your own bot."
+      "description": "Post messages to your Telegram channel or group through your own bot."
     }
   ],
-  "description": "telegram-mcp plugin: post to your Telegram channel through your own bot"
+  "description": "telegram-mcp plugin: post to your Telegram channel or group through your own bot"
 }

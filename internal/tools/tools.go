@@ -13,7 +13,7 @@ import (
 )
 
 type SendMessageInput struct {
-	Chat string `json:"chat,omitempty" jsonschema:"target chat: @channelusername or numeric chat id; omit when only one chat is allowed"`
+	Chat string `json:"chat,omitempty" jsonschema:"target chat: @username or numeric chat id of an allowed channel or group; omit when only one chat is allowed"`
 	Text string `json:"text" jsonschema:"plain text to post, max 4096 characters"`
 }
 
@@ -28,7 +28,7 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "send_message",
-		Description: "Post a plain text message to a Telegram channel as the bot. Only chats allowed by `telegram-mcp setup` are accepted.",
+		Description: "Post a plain text message to a Telegram channel or group as the bot. Only chats allowed by `telegram-mcp setup` are accepted.",
 		Annotations: &mcp.ToolAnnotations{Title: "Send Telegram message"},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in SendMessageInput) (*mcp.CallToolResult, SendMessageOutput, error) {
 		token, err := secret.Store{Dir: configDir}.Load()

@@ -33,10 +33,15 @@ func NewClient(token, baseURL string) *Client {
 }
 
 type Chat struct {
-	ID       int64  `json:"id"`
-	Type     string `json:"type"`
-	Title    string `json:"title"`
-	Username string `json:"username"`
+	ID          int64            `json:"id"`
+	Type        string           `json:"type"`
+	Title       string           `json:"title"`
+	Username    string           `json:"username"`
+	Permissions *ChatPermissions `json:"permissions"`
+}
+
+type ChatPermissions struct {
+	CanSendMessages bool `json:"can_send_messages"`
 }
 
 type User struct {
@@ -45,7 +50,9 @@ type User struct {
 }
 
 type ChatMember struct {
-	Status string `json:"status"`
+	Status          string `json:"status"`
+	CanPostMessages bool   `json:"can_post_messages"`
+	CanSendMessages bool   `json:"can_send_messages"`
 }
 
 type ChatMemberUpdated struct {
@@ -56,11 +63,14 @@ type ChatMemberUpdated struct {
 type Update struct {
 	UpdateID     int64              `json:"update_id"`
 	MyChatMember *ChatMemberUpdated `json:"my_chat_member"`
+	Message      *Message           `json:"message"`
+	ChannelPost  *Message           `json:"channel_post"`
 }
 
 type Message struct {
-	MessageID int64 `json:"message_id"`
-	Chat      Chat  `json:"chat"`
+	MessageID int64  `json:"message_id"`
+	Chat      Chat   `json:"chat"`
+	Text      string `json:"text"`
 }
 
 type response[T any] struct {
@@ -68,6 +78,20 @@ type response[T any] struct {
 	Result      T      `json:"result"`
 	Description string `json:"description"`
 	ErrorCode   int    `json:"error_code"`
+	Parameters  struct {
+		MigrateToChatID int64 `json:"migrate_to_chat_id"`
+	} `json:"parameters"`
+}
+
+type APIError struct {
+	Method      string
+	Code        int
+	Description string
+	MigrateTo   int64
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("telegram %s: %d %s", e.Method, e.Code, e.Description)
 }
 
 func (c *Client) SendMessage(ctx context.Context, chat, text string) (Message, error) {
@@ -80,6 +104,18 @@ func (c *Client) GetMe(ctx context.Context) (User, error) {
 	var user User
 	err := c.call(ctx, "getMe", struct{}{}, &user)
 	return user, err
+}
+
+func (c *Client) GetChat(ctx context.Context, chatID int64) (Chat, error) {
+	var chat Chat
+	err := c.call(ctx, "getChat", map[string]int64{"chat_id": chatID}, &chat)
+	return chat, err
+}
+
+func (c *Client) GetChatMember(ctx context.Context, chatID, userID int64) (ChatMember, error) {
+	var member ChatMember
+	err := c.call(ctx, "getChatMember", map[string]int64{"chat_id": chatID, "user_id": userID}, &member)
+	return member, err
 }
 
 // An offset confirms (drops) all earlier updates. Do not send allowed_updates:
@@ -117,7 +153,7 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 		return fmt.Errorf("telegram %s: unexpected response (HTTP %d)", method, resp.StatusCode)
 	}
 	if !out.OK {
-		return fmt.Errorf("telegram %s: %d %s", method, out.ErrorCode, out.Description)
+		return &APIError{Method: method, Code: out.ErrorCode, Description: out.Description, MigrateTo: out.Parameters.MigrateToChatID}
 	}
 	return json.Unmarshal(out.Result, result)
 }

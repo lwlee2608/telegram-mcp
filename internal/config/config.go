@@ -16,6 +16,7 @@ type Chat struct {
 	ID       int64  `json:"id"`
 	Title    string `json:"title,omitempty"`
 	Username string `json:"username,omitempty"`
+	Type     string `json:"type,omitempty"`
 }
 
 func (c Chat) String() string {
@@ -74,6 +75,12 @@ func (c *Config) Add(chats ...Chat) (added []Chat) {
 		c.AllowedChats[i] = chat
 	}
 	return added
+}
+
+func (c *Config) Remove(id int64) {
+	if i := c.index(id); i >= 0 {
+		c.AllowedChats = append(c.AllowedChats[:i], c.AllowedChats[i+1:]...)
+	}
 }
 
 func (c Config) index(id int64) int {

@@ -25,30 +25,63 @@ const serverName = "telegram"
 func runSetup(args []string) {
 	flags := flag.NewFlagSet("setup", flag.ExitOnError)
 	noRegister := flags.Bool("no-register", false, "do not register the server with Claude Code")
-	wait := flags.Duration("wait", 2*time.Minute, "how long to wait for the bot to be added to a channel")
+	wait := flags.Duration("wait", 2*time.Minute, "how long to wait for the bot to be added to a chat")
+	noWait := flags.Bool("no-wait", false, "save the token and check allowed chats, without waiting for a new chat")
+	code := flags.String("code", "", "connect code (digits) for a chat the bot is already in; random when empty")
 	_ = flags.Parse(args)
+	if !validCode(*code) {
+		fmt.Fprintln(os.Stderr, "✗ --code must be 4 to 10 digits")
+		os.Exit(2)
+	}
 
-	if err := doSetup(*noRegister, *wait); err != nil {
+	if err := doSetup(*noRegister, setup.Options{Wait: *wait, NoWait: *noWait, Code: *code}); err != nil {
 		fmt.Fprintln(os.Stderr, "✗", err)
 		os.Exit(1)
+	}
+	if *noRegister {
+		fmt.Println("Done.")
+		return
 	}
 	fmt.Println("Done. Restart Claude Code, then run /mcp to check.")
 }
 
-func doSetup(noRegister bool, wait time.Duration) error {
+func validCode(code string) bool {
+	if code == "" {
+		return true
+	}
+	if len(code) < 4 || len(code) > 10 {
+		return false
+	}
+	for _, r := range code {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func runStatus() {
+	dir, err := config.Dir()
+	if err == nil {
+		err = setup.Status(context.Background(), setup.StatusOptions{ConfigDir: dir, BaseURL: telegram.DefaultBaseURL, Out: os.Stdout})
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "✗", err)
+		os.Exit(1)
+	}
+}
+
+func doSetup(noRegister bool, opts setup.Options) error {
 	dir, err := config.Dir()
 	if err != nil {
 		return err
 	}
 
-	opts := setup.Options{
-		ConfigDir: dir,
-		BaseURL:   telegram.DefaultBaseURL,
-		Out:       os.Stdout,
-		Clipboard: readClipboard,
-		Open:      openURL,
-		Wait:      wait,
-	}
+	opts.ConfigDir = dir
+	opts.BaseURL = telegram.DefaultBaseURL
+	opts.Out = os.Stdout
+	opts.Clipboard = readClipboard
+	opts.Open = openURL
 	if term.IsTerminal(int(os.Stdin.Fd())) {
 		opts.Prompt = promptToken
 	}
