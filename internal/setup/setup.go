@@ -92,9 +92,6 @@ func Run(ctx context.Context, opts Options) error {
 		for _, chat := range added {
 			fmt.Fprintf(opts.Out, "✓ Allowed chat added: %s\n", chat)
 		}
-		if err := config.Save(opts.ConfigDir, cfg); err != nil {
-			return err
-		}
 	}
 
 	if len(cfg.AllowedChats) == 0 {
@@ -178,6 +175,9 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		return nil, err
 	}
 	defer unlock()
+	if *cfg, err = config.Load(opts.ConfigDir); err != nil {
+		return nil, err
+	}
 
 	offset, err := st.Pull(ctx, client, cfg.Allowed)
 	if err != nil {
@@ -241,6 +241,9 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 	}
 
 	added := cfg.Add(found...)
+	if err := config.Save(opts.ConfigDir, *cfg); err != nil {
+		return nil, err
+	}
 	for _, chat := range found {
 		if !slices.ContainsFunc(added, func(a config.Chat) bool { return a.ID == chat.ID }) {
 			fmt.Fprintf(opts.Out, "✓ Chat already allowed: %s\n", chat)

@@ -332,6 +332,38 @@ func TestRunStoresMessageArrivingWithTheJoin(t *testing.T) {
 	}
 }
 
+func TestRunKeepsChatAddedWhileWaitingForLockAndStoresItsMessages(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{post(-9, "supergroup", "sent to the other run's chat")}, []telegram.Update{memberIn(-6, "supergroup", "member")})
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Group = true
+	st := store.Store{Dir: r.opts.ConfigDir}
+	unlock, err := st.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error)
+	go func() { done <- Run(context.Background(), r.opts) }()
+	time.Sleep(200 * time.Millisecond)
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -9, Title: "Other", Type: "supergroup"}}})
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	var ids []int64
+	for _, c := range r.allowed() {
+		ids = append(ids, c.ID)
+	}
+	if fmt.Sprint(ids) != "[-9 -6]" {
+		t.Fatalf("allowed = %v", ids)
+	}
+	if msgs, _ := st.Messages([]int64{-9}, 10); len(msgs) != 1 {
+		t.Fatalf("stored = %+v", msgs)
+	}
+}
+
 func TestRunGroupDoesNotOpenChannelLink(t *testing.T) {
 	api := newFakeAPI(t, nil, []telegram.Update{memberIn(-5, "supergroup", "member")})
 	r := newRun(t, api, token)
