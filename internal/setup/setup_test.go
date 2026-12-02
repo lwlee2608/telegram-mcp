@@ -275,3 +275,17 @@ func TestRunJunkSendsNothing(t *testing.T) {
 		t.Fatalf("network calls: %d", n)
 	}
 }
+
+func TestRunSavesEnvToken(t *testing.T) {
+	api := newFakeAPI(t, nil, []telegram.Update{member(-1001, "administrator")})
+	r := newRun(t, api, "")
+	r.opts.Wait = 5 * time.Second
+	t.Setenv(secret.EnvVar, token)
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := (secret.Store{Dir: r.opts.ConfigDir}).LoadStored(); got != token {
+		t.Fatalf("env token not persisted: %q", got)
+	}
+}

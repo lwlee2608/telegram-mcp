@@ -27,12 +27,16 @@ type Options struct {
 
 func Run(ctx context.Context, opts Options) error {
 	store := secret.Store{Dir: opts.ConfigDir}
-	stored, err := store.Load()
+	current, err := store.Load()
+	if err != nil {
+		return err
+	}
+	stored, err := store.LoadStored()
 	if err != nil {
 		return err
 	}
 
-	token, err := readToken(opts, stored)
+	token, err := readToken(opts, current)
 	if err != nil {
 		return err
 	}

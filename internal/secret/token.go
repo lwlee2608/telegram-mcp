@@ -31,6 +31,10 @@ func (s Store) Load() (string, error) {
 	if token := strings.TrimSpace(os.Getenv(EnvVar)); token != "" {
 		return token, nil
 	}
+	return s.LoadStored()
+}
+
+func (s Store) LoadStored() (string, error) {
 	if token, err := keyring.Get(service, account); err == nil {
 		return token, nil
 	}
