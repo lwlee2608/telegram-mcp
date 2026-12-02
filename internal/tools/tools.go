@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -68,6 +69,9 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 		msg, err := telegram.NewClient(token, baseURL).SendMessage(ctx, strconv.FormatInt(chat.ID, 10), in.Text)
 		if err != nil {
 			return nil, SendMessageOutput{}, err
+		}
+		if err := st.Add([]telegram.Update{{Message: &msg}}, func(int64) bool { return true }); err != nil {
+			slog.Warn("could not store the sent message", "error", err)
 		}
 		return nil, SendMessageOutput{MessageID: msg.MessageID, ChatID: msg.Chat.ID, Chat: chat.String()}, nil
 	})

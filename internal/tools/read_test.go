@@ -211,6 +211,30 @@ func TestReadMessagesFromAllowedChats(t *testing.T) {
 	}
 }
 
+func TestReadIncludesSentMessages(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, group, channel)
+	api.post(-2, "supergroup", "Ann", "hello team")
+	api.post(-1001, "channel", "News", "breaking")
+	call := connect(t, dir, api.srv.URL)
+
+	unlock, err := store.Store{Dir: dir}.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := call("send_message", map[string]any{"chat": "-2", "text": "hi from the bot"}); res.IsError {
+		t.Fatalf("send: %q", text(res))
+	}
+	unlock()
+
+	want := "Ann: hello team | News: breaking | News Bot: hi from the bot"
+	for range 2 {
+		if got := lines(read(t, call, nil)); got != want {
+			t.Fatalf("got %q", got)
+		}
+	}
+}
+
 func TestReadWhileUpdatesAreBusyReturnsStored(t *testing.T) {
 	api := newFakeBot(t)
 	dir := setupDir(t, group)
