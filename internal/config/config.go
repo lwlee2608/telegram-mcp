@@ -18,6 +18,8 @@ type Chat struct {
 	Title    string `json:"title,omitempty"`
 	Username string `json:"username,omitempty"`
 	Type     string `json:"type,omitempty"`
+	// A basic group has no @username, so the agent may still use its old id.
+	MigratedFrom int64 `json:"migrated_from,omitempty"`
 }
 
 func (c Chat) String() string {
@@ -103,7 +105,7 @@ func (c *Config) Migrate(from, to int64) bool {
 		return false
 	}
 	chat := c.AllowedChats[i]
-	chat.ID, chat.Type = to, "supergroup"
+	chat.ID, chat.Type, chat.MigratedFrom = to, "supergroup", from
 	c.Remove(from)
 	c.Add(chat)
 	return true
@@ -144,6 +146,7 @@ func (c Config) Resolve(chat string) (Chat, error) {
 
 	for _, allowed := range c.AllowedChats {
 		if chat == strconv.FormatInt(allowed.ID, 10) ||
+			(allowed.MigratedFrom != 0 && chat == strconv.FormatInt(allowed.MigratedFrom, 10)) ||
 			(allowed.Username != "" && strings.EqualFold(strings.TrimPrefix(chat, "@"), allowed.Username)) {
 			return allowed, nil
 		}

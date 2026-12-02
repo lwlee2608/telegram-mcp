@@ -423,10 +423,10 @@ func TestReadMigratedGroupKeepsHistory(t *testing.T) {
 		t.Run(fmt.Sprint("batch ", batch), func(t *testing.T) {
 			api := newFakeBot(t)
 			api.batch = batch
-			dir := setupDir(t, config.Chat{ID: -5, Title: "Dota", Username: "dota", Type: "group"})
+			dir := setupDir(t, config.Chat{ID: -5, Title: "Dota", Type: "group"})
 			call := connect(t, dir, api.srv.URL)
 			api.post(-5, "group", "Ann", "before")
-			read(t, call, nil)
+			read(t, call, map[string]any{"chat": "-5"})
 
 			want := "Ann: before | Bob: first in supergroup | Ann: after"
 			if batch > 1 {
@@ -437,15 +437,15 @@ func TestReadMigratedGroupKeepsHistory(t *testing.T) {
 				api.post(-1005, "supergroup", "Bob", "first in supergroup")
 			}
 			api.post(-1005, "supergroup", "Ann", "after")
-			out := read(t, call, nil)
+			out := read(t, call, map[string]any{"chat": "-5"})
 			if got := lines(out); got != want || out.Note != "" {
 				t.Fatalf("got %q note %q", got, out.Note)
 			}
-			if out.Messages[0].Chat != "@dota (Dota)" {
+			if out.Messages[0].Chat != "-1005 (Dota)" {
 				t.Fatalf("chat = %q", out.Messages[0].Chat)
 			}
 			cfg, _ := config.Load(dir)
-			if len(cfg.AllowedChats) != 1 || cfg.AllowedChats[0] != (config.Chat{ID: -1005, Title: "Dota", Username: "dota", Type: "supergroup"}) {
+			if len(cfg.AllowedChats) != 1 || cfg.AllowedChats[0] != (config.Chat{ID: -1005, Title: "Dota", Type: "supergroup", MigratedFrom: -5}) {
 				t.Fatalf("allowed = %+v", cfg.AllowedChats)
 			}
 
@@ -453,7 +453,7 @@ func TestReadMigratedGroupKeepsHistory(t *testing.T) {
 			if got := lines(read(t, call, map[string]any{"chat": "-1005"})); got != want+" | Ann: later" {
 				t.Fatalf("later = %q", got)
 			}
-			for _, chat := range []string{"-1005", "@dota", ""} {
+			for _, chat := range []string{"-1005", "-5", ""} {
 				if res := call("send_message", map[string]any{"chat": chat, "text": "hi"}); res.IsError {
 					t.Fatalf("send to %q: %s", chat, text(res))
 				}
@@ -464,7 +464,7 @@ func TestReadMigratedGroupKeepsHistory(t *testing.T) {
 
 func TestSendMessageToUpgradedGroupMigratesAndRetries(t *testing.T) {
 	api := newFakeBot(t)
-	dir := setupDir(t, config.Chat{ID: -5, Title: "Dota", Username: "dota", Type: "group"}, channel)
+	dir := setupDir(t, config.Chat{ID: -5, Title: "Dota", Type: "group"}, channel)
 	call := connect(t, dir, api.srv.URL)
 	api.post(-5, "group", "Ann", "before")
 	read(t, call, nil)
@@ -482,8 +482,11 @@ func TestSendMessageToUpgradedGroupMigratesAndRetries(t *testing.T) {
 	if cfg, _ := config.Load(dir); !cfg.Allowed(-1005) || cfg.Allowed(-5) || !cfg.Allowed(-1001) {
 		t.Fatalf("allowed = %+v", cfg.AllowedChats)
 	}
-	if got := lines(read(t, call, map[string]any{"chat": "@dota"})); got != "Ann: before | News Bot: hi" {
+	if got := lines(read(t, call, map[string]any{"chat": "-5"})); got != "Ann: before | News Bot: hi" {
 		t.Fatalf("got %q", got)
+	}
+	if res := call("send_message", map[string]any{"chat": "-5", "text": "again"}); res.IsError {
+		t.Fatalf("send again: %s", text(res))
 	}
 
 	api.mu.Lock()

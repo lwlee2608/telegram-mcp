@@ -880,7 +880,7 @@ func TestRunCheckEdgeCases(t *testing.T) {
 
 func basicGroup(t *testing.T, r *run) store.Store {
 	t.Helper()
-	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -10, Title: "Basic", Username: "basic", Type: "group"}}})
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -10, Title: "Basic", Type: "group"}}})
 	st := store.Store{Dir: r.opts.ConfigDir}
 	old := post(-10, "group", "before the upgrade")
 	old.Message.MessageID, old.Message.Date = 7, 1
@@ -901,7 +901,7 @@ func TestRunUpgradeInPruneKeepsHistory(t *testing.T) {
 	if err := Run(context.Background(), r.opts); err != nil {
 		t.Fatal(err)
 	}
-	if a := r.allowed(); len(a) != 1 || a[0] != (config.Chat{ID: -1000010, Title: "Basic", Username: "basic", Type: "supergroup"}) {
+	if a := r.allowed(); len(a) != 1 || a[0] != (config.Chat{ID: -1000010, Title: "Basic", Type: "supergroup", MigratedFrom: -10}) {
 		t.Fatalf("allowed = %+v", a)
 	}
 	if msgs, _ := st.Messages([]int64{-1000010}, 10); len(msgs) != 1 || msgs[0].Text != "before the upgrade" {
