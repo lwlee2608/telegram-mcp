@@ -26,7 +26,7 @@
 - **Build mode** — orchestrator; worker Opus 5.5 medium, reviewer Opus 5.5 high
 
 ## Progress
-Active: 2 · 8/8 tasks
+Active: none · 8/8 tasks
 
 ### Phase 1 — Read allowed groups and channels
 The agent can read what was said in an allowed group or channel, the bot's own posts included.
@@ -51,4 +51,5 @@ The user posts in Dota - Team Dev and DMs the bot, then asks the agent to summar
 
 ## Notes
 - A group upgraded to a supergroup gets a new id that is not allowed, so reads drop its messages until setup runs again (pre-existing allowlist gap; seen in Phase 1 review).
-- Two setup runs that prune at the same time can overwrite each other's config save (prune runs before the poll lock; Low).
+- Two setup runs that prune at the same time can overwrite each other's config save (prune runs before the poll lock; Low). It can also undo an owner change after the old owner's DMs were deleted.
+- `status` fails with "no chat to post to" when only an owner is set and no chat is allowed (Phase 2 review; Low).
