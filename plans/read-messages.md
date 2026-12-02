@@ -26,12 +26,12 @@
 - **Build mode** — orchestrator; worker Opus 5.5 medium, reviewer Opus 5.5 high
 
 ## Progress
-Active: 1 · 0/8 tasks
+Active: 1 · 1/8 tasks
 
 ### Phase 1 — Read allowed groups and channels
 The agent can read what was said in an allowed group or channel, the bot's own posts included.
 **Blocked by:** none
-- [ ] Keep a local store of messages per chat, last 500 each, safe for two processes at once (new store package)
+- [x] Keep a local store of messages per chat, last 500 each, safe for two processes at once (new store package)
 - [ ] Add the read tool: pull new updates into the store for allowed chats, keep `/connect` commands for setup, note untrusted text in its description (internal/tools)
 - [ ] Add each message that `send_message` posts to the store (internal/tools)
 - [ ] Make setup store the messages it consumes before it confirms them (internal/setup)

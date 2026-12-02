@@ -45,8 +45,18 @@ type ChatPermissions struct {
 }
 
 type User struct {
-	ID       int64  `json:"id"`
-	Username string `json:"username"`
+	ID                      int64  `json:"id"`
+	Username                string `json:"username"`
+	FirstName               string `json:"first_name"`
+	LastName                string `json:"last_name"`
+	CanReadAllGroupMessages bool   `json:"can_read_all_group_messages"`
+}
+
+func (u User) Name() string {
+	if name := strings.TrimSpace(u.FirstName + " " + u.LastName); name != "" {
+		return name
+	}
+	return "@" + u.Username
 }
 
 type ChatMember struct {
@@ -61,16 +71,75 @@ type ChatMemberUpdated struct {
 }
 
 type Update struct {
-	UpdateID     int64              `json:"update_id"`
-	MyChatMember *ChatMemberUpdated `json:"my_chat_member"`
-	Message      *Message           `json:"message"`
-	ChannelPost  *Message           `json:"channel_post"`
+	UpdateID          int64              `json:"update_id"`
+	MyChatMember      *ChatMemberUpdated `json:"my_chat_member,omitempty"`
+	Message           *Message           `json:"message,omitempty"`
+	ChannelPost       *Message           `json:"channel_post,omitempty"`
+	EditedMessage     *Message           `json:"edited_message,omitempty"`
+	EditedChannelPost *Message           `json:"edited_channel_post,omitempty"`
+}
+
+func (u Update) Post() *Message {
+	for _, m := range []*Message{u.Message, u.ChannelPost, u.EditedMessage, u.EditedChannelPost} {
+		if m != nil {
+			return m
+		}
+	}
+	return nil
 }
 
 type Message struct {
-	MessageID int64  `json:"message_id"`
-	Chat      Chat   `json:"chat"`
-	Text      string `json:"text"`
+	MessageID       int64  `json:"message_id"`
+	Date            int64  `json:"date,omitempty"`
+	Chat            Chat   `json:"chat"`
+	From            *User  `json:"from,omitempty"`
+	SenderChat      *Chat  `json:"sender_chat,omitempty"`
+	AuthorSignature string `json:"author_signature,omitempty"`
+	Text            string `json:"text,omitempty"`
+	Caption         string `json:"caption,omitempty"`
+	Kind            string `json:"kind,omitempty"`
+}
+
+// Ordered so that a message with several of these keys gets the specific one:
+// an animation also has "document", a venue also has "location".
+var kinds = []string{"animation", "photo", "video", "video_note", "voice", "audio", "sticker", "document", "poll", "venue", "location", "contact", "dice"}
+
+func (m *Message) UnmarshalJSON(data []byte) error {
+	type plain Message
+	if err := json.Unmarshal(data, (*plain)(m)); err != nil {
+		return err
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return err
+	}
+	for _, k := range kinds {
+		if _, ok := keys[k]; ok {
+			m.Kind = k
+			break
+		}
+	}
+	return nil
+}
+
+func (m Message) Sender() string {
+	switch {
+	case m.AuthorSignature != "":
+		return m.AuthorSignature
+	case m.SenderChat != nil:
+		return m.SenderChat.Title
+	case m.From != nil:
+		return m.From.Name()
+	}
+	return ""
+}
+
+func (m Message) Content() string {
+	text := m.Text + m.Caption
+	if m.Kind == "" {
+		return text
+	}
+	return strings.TrimSpace("[" + strings.ReplaceAll(m.Kind, "_", " ") + "] " + text)
 }
 
 type response[T any] struct {

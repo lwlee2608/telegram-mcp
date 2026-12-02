@@ -1,0 +1,126 @@
+package store
+
+import (
+	"encoding/json"
+	"fmt"
+	"sync"
+	"testing"
+
+	"github.com/lwlee2608/telegram-mcp/internal/telegram"
+)
+
+func allowAll(int64) bool { return true }
+
+func msg(chat, id int64, text string) telegram.Update {
+	return telegram.Update{Message: &telegram.Message{MessageID: id, Date: id, Chat: telegram.Chat{ID: chat, Type: "supergroup"}, Text: text}}
+}
+
+func texts(t *testing.T, s Store, chats ...int64) []string {
+	t.Helper()
+	msgs, err := s.Messages(chats, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, m := range msgs {
+		out = append(out, m.Text)
+	}
+	return out
+}
+
+func TestStoreKeepsLast500PerChat(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	var batch []telegram.Update
+	for i := int64(1); i <= 510; i++ {
+		batch = append(batch, msg(-1, i, fmt.Sprint(i)))
+	}
+	batch = append(batch, msg(-2, 1, "other"))
+	if err := s.Add(batch, allowAll); err != nil {
+		t.Fatal(err)
+	}
+	got := texts(t, s, -1)
+	if len(got) != 500 || got[0] != "11" || got[499] != "510" {
+		t.Fatalf("kept %d: first %s last %s", len(got), got[0], got[len(got)-1])
+	}
+	if got := texts(t, s, -2); len(got) != 1 {
+		t.Fatalf("other chat = %v", got)
+	}
+}
+
+func TestStoreDedupesAndAppliesEdits(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	edit := msg(-1, 1, "fixed")
+	edit.EditedMessage, edit.Message = edit.Message, nil
+	for _, b := range [][]telegram.Update{{msg(-1, 1, "typo"), msg(-1, 2, "b")}, {msg(-1, 1, "typo")}, {edit}} {
+		if err := s.Add(b, allowAll); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := fmt.Sprint(texts(t, s, -1)); got != "[fixed b]" {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestStoreSkipsChatsNotAllowedButKeepsConnects(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	dm := msg(5, 3, "/connect 424242")
+	dm.Message.Chat.Type = "private"
+	err := s.Add([]telegram.Update{msg(-1, 1, "secret"), msg(-1, 2, "/connect@news_bot 424242"), dm, msg(-2, 1, "ok")}, func(id int64) bool { return id == -2 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(texts(t, s, -1, -2, 5)); got != "[ok]" {
+		t.Fatalf("got %s", got)
+	}
+	connects, _ := s.Connects()
+	if len(connects) != 1 || connects[0].Message.Chat.ID != -1 {
+		t.Fatalf("connects = %+v", connects)
+	}
+	if err := s.ClearConnects(); err != nil {
+		t.Fatal(err)
+	}
+	if connects, _ := s.Connects(); len(connects) != 0 {
+		t.Fatalf("connects = %+v", connects)
+	}
+}
+
+func TestStoreNonTextPlaceholders(t *testing.T) {
+	var updates []telegram.Update
+	raw := `[
+		{"update_id":1,"message":{"message_id":1,"date":1,"chat":{"id":-1},"photo":[{}],"caption":"sunset"}},
+		{"update_id":2,"message":{"message_id":2,"date":2,"chat":{"id":-1},"animation":{},"document":{}}},
+		{"update_id":3,"message":{"message_id":3,"date":3,"chat":{"id":-1},"new_chat_members":[{}]}},
+		{"update_id":4,"channel_post":{"message_id":4,"date":4,"chat":{"id":-1},"sender_chat":{"id":-1,"title":"News"},"video_note":{}}}
+	]`
+	if err := json.Unmarshal([]byte(raw), &updates); err != nil {
+		t.Fatal(err)
+	}
+	s := Store{Dir: t.TempDir()}
+	if err := s.Add(updates, allowAll); err != nil {
+		t.Fatal(err)
+	}
+	msgs, _ := s.Messages([]int64{-1}, 10)
+	var got []string
+	for _, m := range msgs {
+		got = append(got, m.From+": "+m.Text)
+	}
+	if fmt.Sprintf("%q", got) != `[": [photo] sunset" ": [animation]" "News: [video note]"]` {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestStoreConcurrentAddsKeepEveryMessage(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			if err := (Store{Dir: s.Dir}).Add([]telegram.Update{msg(-1, int64(i+1), fmt.Sprint(i))}, allowAll); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if got := texts(t, s, -1); len(got) != 20 {
+		t.Fatalf("kept %d of 20", len(got))
+	}
+}
