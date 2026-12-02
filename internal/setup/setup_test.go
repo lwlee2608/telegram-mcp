@@ -558,7 +558,7 @@ func dm(from int64, name, text string) telegram.Update {
 }
 
 func TestRunOwnerDM(t *testing.T) {
-	api := newFakeAPI(t, nil, []telegram.Update{dm(43, "Eve", "/connect 111111"), dm(43, "Eve", "hi bot"), dm(42, "Jason", "/connect 424242")})
+	api := newFakeAPI(t, nil, []telegram.Update{dm(43, "Eve", "/connect 111111"), dm(43, "Eve", "hi bot"), dm(42, "Jason", "/connect 424242"), dm(42, "Jason", "hello")})
 	r := newRun(t, api, token)
 	r.opts.Wait = 5 * time.Second
 	r.opts.Code = "424242"
@@ -579,7 +579,11 @@ func TestRunOwnerDM(t *testing.T) {
 			t.Fatalf("missing %q in:\n%s", want, r.out.String())
 		}
 	}
-	if msgs, _ := (store.Store{Dir: r.opts.ConfigDir}).Messages([]int64{42, 43}, 10); len(msgs) != 0 {
+	st := store.Store{Dir: r.opts.ConfigDir}
+	if msgs, _ := st.Messages([]int64{42}, 1); len(msgs) != 1 || msgs[0].Text != "hello" {
+		t.Fatalf("owner DM = %+v", msgs)
+	}
+	if msgs, _ := st.Messages([]int64{43}, 10); len(msgs) != 0 {
 		t.Fatalf("stored = %+v", msgs)
 	}
 

@@ -229,7 +229,7 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		updates = append(updates, batch...)
 		found, owner = Chats(updates, bot.Username, code), Owner(updates, bot.Username, code)
 		allowed := func(id int64) bool {
-			return readable.Allowed(id) || slices.ContainsFunc(found, func(c config.Chat) bool { return c.ID == id })
+			return readable.Allowed(id) || owner != nil && owner.ID == id || slices.ContainsFunc(found, func(c config.Chat) bool { return c.ID == id })
 		}
 		if err := st.Add(batch, allowed); err != nil {
 			return nil, false, err
