@@ -37,7 +37,7 @@ This is its own setup run, apart from adding a chat. Do steps 1 and 2 first if t
 2. Tell the user, with the real bot username and code: open a private chat with @<bot> and send `/connect <code>`. It works during the 2-minute wait, or before it starts.
 3. Run `<launcher> setup --no-register --owner --code <code>`, with the same tool timeout as step 5.
 4. Report the result:
-   - "Owner recorded": the agent can now read that account's DMs to the bot with `read_messages`. DMs from anyone else are dropped; only a pending DM `/connect <code>` is kept, with the code and the sender's id, name and username, until the next `setup --owner` run.
+   - "Owner recorded": read the account named on that line back to the user, and ask whether it is the user's own account. If it is not, someone else sent the code first: run this section again with a new code. If it is, the agent can now read that account's DMs to the bot with `read_messages`. DMs from anyone else are dropped; only a pending DM `/connect <code>` is kept, with the code and the sender's id, name and username, until the next `setup --owner` run.
    - "Owner changed": tell the user the old account no longer counts, and its stored DMs are deleted.
    - "no DM with the code arrived": run this section again with a new code.
    - "more than one account" or "posted in a group or channel": others may know the code, so no owner was recorded. Run this section again with a new code that only the user sees.
