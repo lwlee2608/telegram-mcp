@@ -45,7 +45,9 @@ type User struct {
 }
 
 type ChatMember struct {
-	Status string `json:"status"`
+	Status          string `json:"status"`
+	CanPostMessages bool   `json:"can_post_messages"`
+	CanSendMessages bool   `json:"can_send_messages"`
 }
 
 type ChatMemberUpdated struct {
@@ -56,11 +58,14 @@ type ChatMemberUpdated struct {
 type Update struct {
 	UpdateID     int64              `json:"update_id"`
 	MyChatMember *ChatMemberUpdated `json:"my_chat_member"`
+	Message      *Message           `json:"message"`
+	ChannelPost  *Message           `json:"channel_post"`
 }
 
 type Message struct {
-	MessageID int64 `json:"message_id"`
-	Chat      Chat  `json:"chat"`
+	MessageID int64  `json:"message_id"`
+	Chat      Chat   `json:"chat"`
+	Text      string `json:"text"`
 }
 
 type response[T any] struct {
@@ -90,6 +95,18 @@ func (c *Client) GetMe(ctx context.Context) (User, error) {
 	var user User
 	err := c.call(ctx, "getMe", struct{}{}, &user)
 	return user, err
+}
+
+func (c *Client) GetChat(ctx context.Context, chatID int64) (Chat, error) {
+	var chat Chat
+	err := c.call(ctx, "getChat", map[string]int64{"chat_id": chatID}, &chat)
+	return chat, err
+}
+
+func (c *Client) GetChatMember(ctx context.Context, chatID, userID int64) (ChatMember, error) {
+	var member ChatMember
+	err := c.call(ctx, "getChatMember", map[string]int64{"chat_id": chatID, "user_id": userID}, &member)
+	return member, err
 }
 
 // An offset confirms (drops) all earlier updates. Do not send allowed_updates:

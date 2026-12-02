@@ -17,7 +17,8 @@ var AppVersion = "dev"
 
 const usage = `Usage:
   telegram-mcp                         run the MCP server on stdio
-  telegram-mcp setup [--group] [--no-register] [--wait 2m]
+  telegram-mcp setup [--no-wait] [--code 123456] [--wait 2m] [--no-register]
+  telegram-mcp status                  show the bot and whether it can post to each allowed chat
 `
 
 func main() {
@@ -28,6 +29,8 @@ func main() {
 		serve()
 	case os.Args[1] == "setup":
 		runSetup(os.Args[2:])
+	case os.Args[1] == "status" && len(os.Args) == 2:
+		runStatus()
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)

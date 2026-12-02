@@ -45,6 +45,19 @@ func (s Store) LoadStored() (string, error) {
 	return strings.TrimSpace(string(data)), err
 }
 
+func (s Store) Source() string {
+	if strings.TrimSpace(os.Getenv(EnvVar)) != "" {
+		return EnvVar + " env var"
+	}
+	if _, err := keyring.Get(service, account); err == nil {
+		return "system keyring"
+	}
+	if _, err := os.Stat(s.file()); err == nil {
+		return s.file()
+	}
+	return ""
+}
+
 func (s Store) Save(token string) (location string, err error) {
 	if err := keyring.Set(service, account, token); err == nil {
 		_ = os.Remove(s.file())

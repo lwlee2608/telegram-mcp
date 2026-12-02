@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,6 +26,14 @@ const (
 )
 
 var other = telegram.Update{}
+
+func post(id int64, typ, text string) telegram.Update {
+	msg := &telegram.Message{Chat: telegram.Chat{ID: id, Type: typ, Title: "T"}, Text: text}
+	if typ == "channel" {
+		return telegram.Update{ChannelPost: msg}
+	}
+	return telegram.Update{Message: msg}
+}
 
 func member(id int64, status string) telegram.Update {
 	return memberIn(id, "channel", status)
@@ -55,10 +64,19 @@ func TestChats(t *testing.T) {
 		{"removed after add", []telegram.Update{member(-1, "administrator"), member(-1, "left")}, nil},
 		{"re-added", []telegram.Update{member(-1, "kicked"), member(-1, "administrator")}, []int64{-1}},
 		{"dedup, keeps order", []telegram.Update{member(-2, "administrator"), member(-1, "administrator"), member(-2, "administrator")}, []int64{-2, -1}},
+		{"connect in group", []telegram.Update{post(-1, "supergroup", "/connect@news_bot 424242")}, []int64{-1}},
+		{"connect in channel", []telegram.Update{post(-1, "channel", "/connect 424242")}, []int64{-1}},
+		{"connect, bot name any case", []telegram.Update{post(-1, "group", "/connect@NEWS_BOT 424242")}, []int64{-1}},
+		{"connect, wrong code", []telegram.Update{post(-1, "group", "/connect@news_bot 111111")}, nil},
+		{"connect, other bot", []telegram.Update{post(-1, "group", "/connect@other_bot 424242")}, nil},
+		{"connect, extra words", []telegram.Update{post(-1, "group", "/connect@news_bot 424242 now")}, nil},
+		{"connect in private chat ignored", []telegram.Update{post(1, "private", "/connect 424242")}, nil},
+		{"plain post ignored", []telegram.Update{post(-1, "channel", "hello")}, nil},
+		{"connect after bot left", []telegram.Update{memberIn(-1, "group", "left"), post(-1, "group", "/connect 424242")}, []int64{-1}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Chats(tc.updates)
+			got := Chats(tc.updates, "news_bot", "424242")
 			if len(got) != len(tc.want) {
 				t.Fatalf("got %+v, want %v", got, tc.want)
 			}
@@ -80,10 +98,14 @@ type fakeAPI struct {
 	srv      *httptest.Server
 	waitHit  bool
 	conflict bool
+	members  map[int64]telegram.ChatMember
+	failing  map[int64]bool
+	types    map[int64]string
+	methods  []string
 }
 
 func newFakeAPI(t *testing.T, queue, onWait []telegram.Update) *fakeAPI {
-	f := &fakeAPI{}
+	f := &fakeAPI{members: map[int64]telegram.ChatMember{}, failing: map[int64]bool{}, types: map[int64]string{}}
 	for _, u := range queue {
 		f.push(&f.queue, u)
 	}
@@ -102,15 +124,46 @@ func (f *fakeAPI) push(list *[]telegram.Update, u telegram.Update) {
 func (f *fakeAPI) handle(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.tokens = append(f.tokens, strings.Split(r.URL.Path, "/")[1])
+	parts := strings.Split(r.URL.Path, "/")
+	f.tokens = append(f.tokens, parts[1])
+	f.methods = append(f.methods, parts[2])
 
-	if strings.HasSuffix(r.URL.Path, "/getMe") {
+	var p struct {
+		Offset, Timeout int64
+		ChatID          int64 `json:"chat_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&p)
+
+	switch parts[2] {
+	case "getMe":
+		if parts[1] == "bot"+otherToken {
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":2,"username":"old_bot"}}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"ok":true,"result":{"id":1,"username":"news_bot"}}`))
+		return
+	case "getChat":
+		typ, ok := f.types[p.ChatID]
+		if !ok {
+			_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"id":` + fmt.Sprint(p.ChatID) + `,"type":"` + typ + `"}}`))
+		return
+	case "getChatMember":
+		m, ok := f.members[p.ChatID]
+		switch {
+		case f.failing[p.ChatID]:
+			w.WriteHeader(http.StatusBadGateway)
+		case !ok:
+			_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`))
+		default:
+			data, _ := json.Marshal(m)
+			_, _ = w.Write([]byte(`{"ok":true,"result":` + string(data) + `}`))
+		}
 		return
 	}
 
-	var p struct{ Offset, Timeout int64 }
-	_ = json.NewDecoder(r.Body).Decode(&p)
 	var kept []telegram.Update
 	for _, u := range f.queue {
 		if u.UpdateID >= p.Offset {
@@ -146,6 +199,17 @@ func (f *fakeAPI) pending() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.queue)
+}
+
+func (f *fakeAPI) called(method string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, m := range f.methods {
+		if m == method {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *fakeAPI) calls() int {
@@ -223,23 +287,6 @@ func TestRunWaitsForBotToBeAdded(t *testing.T) {
 	}
 }
 
-func TestRunGroup(t *testing.T) {
-	api := newFakeAPI(t, nil, []telegram.Update{memberIn(-7, "group", "member")})
-	r := newRun(t, api, token)
-	r.opts.Wait = 5 * time.Second
-	r.opts.Group = true
-
-	if err := Run(context.Background(), r.opts); err != nil {
-		t.Fatal(err)
-	}
-	if want := "https://t.me/news_bot?startgroup"; len(r.opened) != 1 || r.opened[0] != want {
-		t.Fatalf("opened = %v", r.opened)
-	}
-	if a := r.allowed(); len(a) != 1 || a[0].ID != -7 {
-		t.Fatalf("allowed = %+v", a)
-	}
-}
-
 func TestRunOtherPollerConflict(t *testing.T) {
 	api := newFakeAPI(t, nil, nil)
 	api.conflict = true
@@ -256,7 +303,7 @@ func TestRunTimeoutKeepsToken(t *testing.T) {
 	r := newRun(t, api, token)
 
 	err := Run(context.Background(), r.opts)
-	if err == nil || !strings.Contains(err.Error(), "@news_bot") || !strings.Contains(err.Error(), "remove it there first") {
+	if err == nil || !strings.Contains(err.Error(), "@news_bot") || !strings.Contains(err.Error(), "/connect") {
 		t.Fatalf("err = %v", err)
 	}
 	if !api.waited() {
@@ -270,6 +317,7 @@ func TestRunTimeoutKeepsToken(t *testing.T) {
 func TestRunTimeoutWithExistingChatSucceeds(t *testing.T) {
 	api := newFakeAPI(t, nil, nil)
 	r := newRun(t, api, token)
+	api.members[-9] = telegram.ChatMember{Status: "administrator", CanPostMessages: true}
 	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -9, Title: "Old"}}})
 
 	if err := Run(context.Background(), r.opts); err != nil {
@@ -341,8 +389,9 @@ func TestRunSavesEnvToken(t *testing.T) {
 }
 
 func TestRunIgnoresPostsDuringWait(t *testing.T) {
-	api := newFakeAPI(t, nil, []telegram.Update{other})
+	api := newFakeAPI(t, nil, []telegram.Update{post(-1001, "channel", "hello"), post(-1002, "group", "/connect@news_bot 000000")})
 	r := newRun(t, api, token)
+	r.opts.Code = "424242"
 
 	if err := Run(context.Background(), r.opts); err == nil {
 		t.Fatal("expected timeout error")
@@ -356,6 +405,7 @@ func TestRunReaddedAllowedChannelEndsWait(t *testing.T) {
 	api := newFakeAPI(t, nil, []telegram.Update{member(-1001, "administrator")})
 	r := newRun(t, api, token)
 	r.opts.Wait = 5 * time.Second
+	api.members[-1001] = telegram.ChatMember{Status: "administrator", CanPostMessages: true}
 	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -1001, Title: "T"}}})
 
 	start := time.Now()
@@ -367,5 +417,140 @@ func TestRunReaddedAllowedChannelEndsWait(t *testing.T) {
 	}
 	if !strings.Contains(r.out.String(), "already allowed: -1001") {
 		t.Fatalf("output: %s", r.out.String())
+	}
+}
+
+func TestRunConnectCode(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{post(-3, "group", "/connect@news_bot 424242")}, []telegram.Update{post(-7, "supergroup", "/connect@news_bot 424242")})
+	api.members[-7] = telegram.ChatMember{Status: "member"}
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Code = "424242"
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.out.String(), "/connect@news_bot 424242") {
+		t.Fatalf("code not printed: %s", r.out.String())
+	}
+	if a := r.allowed(); len(a) != 1 || a[0].ID != -7 || a[0].Type != "supergroup" {
+		t.Fatalf("allowed = %+v", a)
+	}
+}
+
+func TestRunPrunesChatsTheBotLeft(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	api.members[-1] = telegram.ChatMember{Status: "administrator", CanPostMessages: true}
+	api.members[-3] = telegram.ChatMember{Status: "left"}
+	api.members[-5] = telegram.ChatMember{Status: "member"}
+	api.failing[-4] = true
+	api.members[-6] = telegram.ChatMember{Status: "member"}
+	api.types[-6] = "supergroup"
+	r := newRun(t, api, token)
+	r.opts.NoWait = true
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{
+		{ID: -1, Title: "Ok", Type: "channel"},
+		{ID: -2, Title: "Unknown chat"},
+		{ID: -3, Title: "Left", Type: "group"},
+		{ID: -4, Title: "Network", Type: "channel"},
+		{ID: -5, Title: "Demoted"},
+		{ID: -6, Title: "Legacy group"},
+	}})
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, c := range r.allowed() {
+		ids = append(ids, c.ID)
+	}
+	if fmt.Sprint(ids) != "[-1 -4 -5 -6]" {
+		t.Fatalf("allowed = %v\n%s", ids, r.out.String())
+	}
+	for _, want := range []string{"Removed: -2 (Unknown chat)", "Removed: -3 (Left)", "Could not check: -4 (Network)", "Cannot post: -5 (Demoted)", "Can post: -6 (Legacy group)"} {
+		if !strings.Contains(r.out.String(), want) {
+			t.Fatalf("missing %q in:\n%s", want, r.out.String())
+		}
+	}
+	if api.called("getUpdates") || len(r.opened) != 0 {
+		t.Fatal("--no-wait waited for a chat")
+	}
+	if a := r.allowed(); a[3].Type != "supergroup" {
+		t.Fatalf("legacy type not saved: %+v", a[3])
+	}
+}
+
+func TestRunSavesPruneBeforeWaitFails(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	api.conflict = true
+	r := newRun(t, api, token)
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -2, Title: "Gone"}}})
+
+	if err := Run(context.Background(), r.opts); err == nil {
+		t.Fatal("expected conflict error")
+	}
+	if a := r.allowed(); len(a) != 0 {
+		t.Fatalf("allowed = %+v", a)
+	}
+}
+
+func TestRunNoWaitWithoutChats(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	r := newRun(t, api, token)
+	r.opts.NoWait = true
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.out.String(), "No allowed chats yet") {
+		t.Fatalf("output: %s", r.out.String())
+	}
+}
+
+func TestRunReportsBotChange(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	r := newRun(t, api, token)
+	r.opts.NoWait = true
+	if _, err := (secret.Store{Dir: r.opts.ConfigDir}).Save(otherToken); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.out.String(), "Bot changed from @old_bot to @news_bot") {
+		t.Fatalf("output: %s", r.out.String())
+	}
+}
+
+func TestStatus(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	api.members[-1] = telegram.ChatMember{Status: "member"}
+	keyring.MockInit()
+	t.Setenv(secret.EnvVar, "")
+	dir := t.TempDir()
+	opts := StatusOptions{ConfigDir: dir, BaseURL: api.srv.URL, Out: &bytes.Buffer{}}
+
+	if err := Status(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "no bot token") {
+		t.Fatalf("err = %v", err)
+	}
+	_, _ = (secret.Store{Dir: dir}).Save(token)
+	_ = config.Save(dir, config.Config{AllowedChats: []config.Chat{{ID: -1, Title: "G", Type: "group"}, {ID: -2, Title: "Gone"}}})
+
+	out := &bytes.Buffer{}
+	opts.Out = out
+	if err := Status(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Bot: @news_bot (token in system keyring)", "Can post: -1 (G)", "Cannot post: -2 (Gone)", "Ready."} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in:\n%s", want, out.String())
+		}
+	}
+	if cfg, _ := config.Load(dir); len(cfg.AllowedChats) != 2 {
+		t.Fatal("status changed the config")
+	}
+	if api.called("getUpdates") {
+		t.Fatal("status read updates")
 	}
 }

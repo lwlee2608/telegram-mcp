@@ -2,9 +2,11 @@ package setup
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -24,7 +26,8 @@ type Options struct {
 	Prompt    func() (string, error)
 	Open      func(url string)
 	Wait      time.Duration
-	Group     bool
+	NoWait    bool
+	Code      string
 }
 
 func Run(ctx context.Context, opts Options) error {
@@ -51,6 +54,11 @@ func Run(ctx context.Context, opts Options) error {
 	fmt.Fprintf(opts.Out, "✓ Token valid: @%s\n", bot.Username)
 
 	if token != stored {
+		if stored != "" {
+			if old, err := telegram.NewClient(stored, opts.BaseURL).GetMe(ctx); err == nil && old.ID != bot.ID {
+				fmt.Fprintf(opts.Out, "! Bot changed from @%s to @%s\n", old.Username, bot.Username)
+			}
+		}
 		location, err := store.Save(token)
 		if err != nil {
 			return err
@@ -62,22 +70,34 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
-	added, err := findChats(ctx, client, bot, &cfg, opts)
-	if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && apiErr.Code == 409 {
-		return fmt.Errorf("another program is reading @%s's updates (Telegram allows only one), so setup cannot see the bot join; stop that program during setup, or create a separate bot for telegram-mcp", bot.Username)
+	if changed := prune(ctx, client, bot, &cfg, opts.Out); changed {
+		if err := config.Save(opts.ConfigDir, cfg); err != nil {
+			return err
+		}
 	}
-	if err != nil {
-		return err
-	}
-	for _, chat := range added {
-		fmt.Fprintf(opts.Out, "✓ Allowed chat added: %s\n", chat)
-	}
-	if err := config.Save(opts.ConfigDir, cfg); err != nil {
-		return err
+
+	if !opts.NoWait {
+		added, err := findChats(ctx, client, bot, &cfg, opts)
+		if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && apiErr.Code == 409 {
+			return fmt.Errorf("another program is reading @%s's updates (Telegram allows only one), so setup cannot see the bot join; stop that program during setup, or create a separate bot for telegram-mcp", bot.Username)
+		}
+		if err != nil {
+			return err
+		}
+		for _, chat := range added {
+			fmt.Fprintf(opts.Out, "✓ Allowed chat added: %s\n", chat)
+		}
+		if err := config.Save(opts.ConfigDir, cfg); err != nil {
+			return err
+		}
 	}
 
 	if len(cfg.AllowedChats) == 0 {
-		return fmt.Errorf("no channel or group found; run setup again and add @%[1]s with the link (if @%[1]s is already in the chat, remove it there first)", bot.Username)
+		if opts.NoWait {
+			fmt.Fprintln(opts.Out, "! No allowed chats yet")
+			return nil
+		}
+		return fmt.Errorf("no channel or group found; run setup again. If @%[1]s is already in the chat, send the /connect command there. If nothing arrives at all, another program may be reading @%[1]s's updates", bot.Username)
 	}
 	fmt.Fprintf(opts.Out, "✓ Allowed chats: %d (%s)\n", len(cfg.AllowedChats), opts.ConfigDir)
 	return nil
@@ -112,22 +132,45 @@ func readToken(opts Options, stored string) (string, error) {
 	return token, nil
 }
 
+func prune(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, out io.Writer) (changed bool) {
+	for _, chat := range slices.Clone(cfg.AllowedChats) {
+		typ := chat.Type
+		state, reason := check(ctx, client, bot, &chat)
+		if chat.Type != typ {
+			cfg.Add(chat)
+			changed = true
+		}
+		switch state {
+		case canPost:
+			fmt.Fprintf(out, "✓ Can post: %s\n", chat)
+		case cannotPost:
+			fmt.Fprintf(out, "! Cannot post: %s: %s\n", chat, reason)
+		case gone:
+			cfg.Remove(chat.ID)
+			changed = true
+			fmt.Fprintf(out, "✗ Removed: %s: %s\n", chat, reason)
+		case unknown:
+			fmt.Fprintf(out, "! Could not check: %s: %s\n", chat, reason)
+		}
+	}
+	return changed
+}
+
 func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, opts Options) ([]config.Chat, error) {
 	offset, err := skipBacklog(ctx, client)
 	if err != nil {
 		return nil, err
 	}
 
-	kind, link := "channel", fmt.Sprintf("https://t.me/%s?startchannel&admin=post_messages", bot.Username)
-	if opts.Group {
-		kind, link = "group", fmt.Sprintf("https://t.me/%s?startgroup", bot.Username)
+	code := opts.Code
+	if code == "" {
+		code = newCode()
 	}
-	fmt.Fprintf(opts.Out, "→ Add @%s to your %s: %s\n", bot.Username, kind, link)
-	fmt.Fprintf(opts.Out, "  If @%s is already in the %s, remove it there first.\n", bot.Username, kind)
-	if opts.Group {
-		fmt.Fprintf(opts.Out, "  Or, in the group, use Add members and search @%s.\n", bot.Username)
-	}
-	fmt.Fprintf(opts.Out, "  Waiting up to %s...\n", opts.Wait)
+	link := fmt.Sprintf("https://t.me/%s?startchannel&admin=post_messages", bot.Username)
+	fmt.Fprintf(opts.Out, "→ Add @%s to a channel or a group. Waiting up to %s...\n", bot.Username, opts.Wait)
+	fmt.Fprintf(opts.Out, "  Channel: pick it in the link that opens: %s\n", link)
+	fmt.Fprintf(opts.Out, "  Group:   in the group, use Add members and search @%s\n", bot.Username)
+	fmt.Fprintf(opts.Out, "  Already in the chat? Send this there: /connect@%s %s\n", bot.Username, code)
 	if opts.Open != nil {
 		opts.Open(link)
 	}
@@ -149,7 +192,7 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		}
 		updates = append(updates, batch...)
 		offset = batch[len(batch)-1].UpdateID + 1
-		found = Chats(updates)
+		found = Chats(updates, bot.Username, code)
 	}
 	if len(found) == 0 {
 		return nil, nil
@@ -161,8 +204,19 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		if !slices.ContainsFunc(added, func(a config.Chat) bool { return a.ID == chat.ID }) {
 			fmt.Fprintf(opts.Out, "✓ Chat already allowed: %s\n", chat)
 		}
+		if state, reason := check(ctx, client, bot, &chat); state == cannotPost {
+			fmt.Fprintf(opts.Out, "! Cannot post: %s: %s\n", chat, reason)
+		}
 	}
 	return added, nil
+}
+
+func newCode() string {
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("%06d", n.Int64())
 }
 
 func skipBacklog(ctx context.Context, client *telegram.Client) (int64, error) {
@@ -186,21 +240,32 @@ func joined(chat telegram.Chat, status string) bool {
 	return false
 }
 
-func Chats(updates []telegram.Update) []config.Chat {
+func isConnect(text, bot, code string) bool {
+	f := strings.Fields(text)
+	return len(f) == 2 && f[1] == code && (f[0] == "/connect" || strings.EqualFold(f[0], "/connect@"+bot))
+}
+
+func Chats(updates []telegram.Update, bot, code string) []config.Chat {
 	var order []int64
 	active := map[int64]*config.Chat{}
-
-	for _, u := range updates {
-		if u.MyChatMember == nil || u.MyChatMember.Chat.Type == "private" {
-			continue
-		}
-		chat := u.MyChatMember.Chat
+	set := func(chat telegram.Chat, in bool) {
 		if _, seen := active[chat.ID]; !seen {
 			order = append(order, chat.ID)
 		}
 		active[chat.ID] = nil
-		if joined(chat, u.MyChatMember.NewChatMember.Status) {
-			active[chat.ID] = &config.Chat{ID: chat.ID, Title: chat.Title, Username: chat.Username}
+		if in {
+			active[chat.ID] = &config.Chat{ID: chat.ID, Title: chat.Title, Username: chat.Username, Type: chat.Type}
+		}
+	}
+
+	for _, u := range updates {
+		switch {
+		case u.MyChatMember != nil && u.MyChatMember.Chat.Type != "private":
+			set(u.MyChatMember.Chat, joined(u.MyChatMember.Chat, u.MyChatMember.NewChatMember.Status))
+		case u.Message != nil && u.Message.Chat.Type != "private" && isConnect(u.Message.Text, bot, code):
+			set(u.Message.Chat, true)
+		case u.ChannelPost != nil && isConnect(u.ChannelPost.Text, bot, code):
+			set(u.ChannelPost.Chat, true)
 		}
 	}
 
