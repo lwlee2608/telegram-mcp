@@ -299,6 +299,23 @@ func TestRunWaitsForBotToBeAdded(t *testing.T) {
 	}
 }
 
+func TestRunGroupDoesNotOpenChannelLink(t *testing.T) {
+	api := newFakeAPI(t, nil, []telegram.Update{memberIn(-5, "supergroup", "member")})
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Group = true
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.opened) != 0 || strings.Contains(r.out.String(), "startchannel") {
+		t.Fatalf("opened=%v out=%s", r.opened, r.out.String())
+	}
+	if a := r.allowed(); len(a) != 1 || a[0].ID != -5 {
+		t.Fatalf("allowed = %+v", a)
+	}
+}
+
 func TestRunOtherPollerConflict(t *testing.T) {
 	api := newFakeAPI(t, nil, nil)
 	api.conflict = true

@@ -27,6 +27,7 @@ type Options struct {
 	Open      func(url string)
 	Wait      time.Duration
 	NoWait    bool
+	Group     bool
 	Code      string
 }
 
@@ -177,11 +178,15 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 
 	if len(found) == 0 {
 		link := fmt.Sprintf("https://t.me/%s?startchannel&admin=post_messages", bot.Username)
-		fmt.Fprintf(opts.Out, "→ Add @%s to a channel or a group. Waiting up to %s...\n", bot.Username, opts.Wait)
-		fmt.Fprintf(opts.Out, "  Channel: pick it in the link that opens: %s\n", link)
+		if opts.Group {
+			fmt.Fprintf(opts.Out, "→ Add @%s to a group. Waiting up to %s...\n", bot.Username, opts.Wait)
+		} else {
+			fmt.Fprintf(opts.Out, "→ Add @%s to a channel or a group. Waiting up to %s...\n", bot.Username, opts.Wait)
+			fmt.Fprintf(opts.Out, "  Channel: pick it in the link that opens: %s\n", link)
+		}
 		fmt.Fprintf(opts.Out, "  Group:   in the group, use Add members and search @%s\n", bot.Username)
 		fmt.Fprintf(opts.Out, "  Already in the chat? Send this there: /connect@%s %s\n", bot.Username, code)
-		if opts.Open != nil {
+		if opts.Open != nil && !opts.Group {
 			opts.Open(link)
 		}
 	}
