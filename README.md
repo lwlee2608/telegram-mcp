@@ -8,16 +8,15 @@ Local stdio MCP server that lets Claude Code or pi post to a Telegram channel or
 
 ## Install
 
-First create a bot with [@BotFather](https://t.me/BotFather) in Telegram and copy its token.
-
 ### Claude Code plugin
 
 ```sh
-claude plugin marketplace add lwlee2608/telegram-mcp
-claude plugin install telegram-mcp@telegram-mcp
+claude plugin install telegram-mcp --marketplace lwlee2608/telegram-mcp
 ```
 
-Restart Claude Code, then run `/telegram-mcp:telegram-setup`. Uninstall with `claude plugin uninstall telegram-mcp@telegram-mcp`.
+Then start a new Claude Code session and run `/telegram-mcp:telegram-setup`. It walks you through the bot token and the chat. Update with `claude plugin update telegram-mcp@telegram-mcp`, then restart Claude Code. Uninstall with `claude plugin uninstall telegram-mcp@telegram-mcp`.
+
+Use a bot that no other program runs. Telegram lets only one program read a bot's updates, and setup needs them for 2 minutes.
 
 ### pi package
 
@@ -40,16 +39,21 @@ telegram-mcp setup
 
 ## Setup
 
-Setup:
+First create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and copy its token. In Claude Code or pi, the setup skill runs these commands for you.
+
+`telegram-mcp setup`:
 
 - reads the token from the clipboard (or the stored token, or a hidden prompt in a terminal), checks it with Telegram, and never prints it;
 - saves the token to the system keyring (macOS Keychain, Linux Secret Service), or to `~/.config/telegram-mcp/token` (mode 0600) when no keyring is available;
-- opens a Telegram link that adds the bot to a channel with only the "Post messages" right, or with `--group` to a group as a plain member, and waits up to 2 minutes (`--wait`) for you to pick the chat. On a host with no browser, open the printed link yourself;
-- adds the chat to `~/.config/telegram-mcp/config.json`.
+- checks each allowed chat, and removes a chat the bot is no longer in;
+- waits up to 2 minutes (`--wait`) for one of these, and adds that chat to `~/.config/telegram-mcp/config.json`:
+  - **Channel:** pick it in the link that opens. The bot becomes admin with only the "Post messages" right. Posts show under the channel name.
+  - **Group:** in the group, use Add members and add the bot. Posts show as the bot.
+  - **Bot already in the chat:** send the printed `/connect@<bot> <code>` command there, then delete it.
 
-The server reads the token and the allowed chats on each call, so no restart is needed after setup. Run setup again to add another channel or group. In a channel, posts show under the channel name; in a group, they show as the bot.
+`telegram-mcp setup --no-wait` saves the token and checks the chats without waiting. `telegram-mcp status` shows the bot and whether it can post to each allowed chat, and changes nothing.
 
-Setup allows only a channel the bot is made admin of, or a group the bot joins, while setup waits; updates from before the run and posts are ignored. If the bot is already in the chat, remove it there first, then add it again with the link. Check the "Allowed chat added" lines, and edit `config.json` to remove a chat.
+The server reads the token and the allowed chats on each call, so no restart is needed after setup. Run setup again to add another chat. Setup ignores updates from before the run, and posts other than the connect command. Edit `config.json` to remove a chat.
 
 In the default permission mode, Claude Code asks before each `send_message` call. Do not add it to `permissions.allow`. Auto or bypass modes may skip the prompt.
 

@@ -1,21 +1,29 @@
 ---
 name: telegram-setup
-description: Set up telegram-mcp - save the Telegram bot token and allow a channel or group to post to. Use when the user asks to set up or configure Telegram posting, add a channel or group, or when send_message fails with "no bot token" or "no allowed chats".
+description: Set up telegram-mcp or check it - save the Telegram bot token and allow a channel or group to post to. Use when the user asks to set up, configure, check, or fix Telegram posting, to add a channel or group, or when send_message fails with "no bot token", "no allowed chats", "not allowed", or a Telegram error about the chat.
 ---
 
 # Telegram setup
 
-The launcher is `../../scripts/telegram-mcp`, relative to this skill directory. Use its absolute path.
+The launcher is `../../scripts/telegram-mcp`, relative to this skill directory. Use its absolute path. Never ask the user to paste the bot token into the chat, and never print it. Setup reads the token from the clipboard.
 
-1. Ask the user whether to add a channel or a group, unless the request already says which. In a channel, posts show under the channel name. In a group, they show as the bot.
-2. Before you run anything, tell the user:
-   - Create a bot with @BotFather (`/newbot`) if they do not have one, and copy its token to the clipboard. Setup reads the token from the clipboard. Never ask the user to paste the token into the chat, and never print it.
-   - Setup opens a Telegram link. Within 2 minutes, pick the chat in it: for a channel, add the bot as admin; for a group, add the bot as a member, from the link or from the group's Add members screen. If the bot is already in that chat, remove it there first.
+The user cannot see a command's output until the command ends. So get every fact the user needs before the long command starts, and tell the user each step in plain words.
 
-   Wait until the user says the token is copied. If a token is already saved, setup uses it, so the user can skip the copy.
-3. Run `<launcher> setup --no-register`, with `--group` added for a group. Give the command at least 3 minutes: set the tool timeout to 180000 ms when the tool has one. `--no-register` is required: the plugin or package already registers the server.
-4. Report the result in one or two lines:
-   - An "Allowed chat added" or "Chat already allowed" line: name that chat.
-   - No such line (also when the command succeeds because older chats are allowed): no new chat was added. Show the user the `https://t.me/` link from the output, and run the command again when the user is ready.
-   - "copy it from @BotFather" or "not a bot token": ask the user to copy the token again, then run again.
-5. No restart is needed: the server reads the token and the allowed chats on each call. Offer to post a test message with `send_message`.
+1. Run `<launcher> status`. It is fast and changes nothing.
+   - It prints "Ready." and the user only asked to check: report the bot and the chats that can post. Stop.
+   - It says there is no bot token, or the user wants another bot: tell the user to create a bot with @BotFather (`/newbot`) if needed and copy its token to the clipboard. Wait until the user says it is copied.
+2. Run `<launcher> setup --no-register --no-wait`. It saves a new token from the clipboard, prints the bot as "Token valid: @<bot>", and checks each allowed chat. It removes a chat the bot is no longer in and prints "Removed". Report "Bot changed" and "Removed" lines to the user. If the user only wanted a new token, stop here.
+3. Make a connect code: run `od -An -N4 -tu4 /dev/urandom` and use the last 6 digits.
+4. Tell the user, with the real bot username and code, that setup waits 2 minutes and accepts any one of these:
+   - Channel: a Telegram link opens; pick the channel and keep the "Post messages" right. A channel posts under its own name.
+   - Group: in the group, use Add members and search @<bot>. Posts show as the bot. Close the channel link if it opens.
+   - The bot is already in the chat: send `/connect@<bot> <code>` in that chat, then delete that message.
+
+   Wait until the user is ready.
+5. Run `<launcher> setup --no-register --code <code>`. Give it at least 3 minutes: set the tool timeout to 180000 ms when the tool has one. `--no-register` is required: the plugin or package already registers the server.
+6. Report the result in one or two lines:
+   - "Allowed chat added" or "Chat already allowed": name that chat.
+   - "Cannot post": tell the user what to fix in Telegram (for example, give the bot the "Post messages" right).
+   - No such line, or "no channel or group found": nothing arrived. Ask whether the bot was added or the code was sent, and run step 5 again with a new code.
+   - "another program is reading": a second program uses the same bot. The user stops it during setup, or creates a separate bot for telegram-mcp.
+7. No restart is needed: the server reads the token and the allowed chats on each call. Offer to post a test message with `send_message`.
