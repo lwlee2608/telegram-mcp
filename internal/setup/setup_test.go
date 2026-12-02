@@ -17,6 +17,7 @@ import (
 
 	"github.com/lwlee2608/telegram-mcp/internal/config"
 	"github.com/lwlee2608/telegram-mcp/internal/secret"
+	"github.com/lwlee2608/telegram-mcp/internal/store"
 	"github.com/lwlee2608/telegram-mcp/internal/telegram"
 )
 
@@ -297,6 +298,22 @@ func TestRunWaitsForBotToBeAdded(t *testing.T) {
 	}
 	if n := api.pending(); n != 0 {
 		t.Fatalf("%d updates left unconfirmed", n)
+	}
+}
+
+func TestRunStoresGroupMessagesDuringWait(t *testing.T) {
+	api := newFakeAPI(t, nil, []telegram.Update{post(-5, "supergroup", "said during the wait"), post(-9, "supergroup", "not allowed"), memberIn(-6, "supergroup", "member")})
+	api.members[-5] = telegram.ChatMember{Status: "member"}
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -5, Title: "G", Type: "supergroup"}}})
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := store.Store{Dir: r.opts.ConfigDir}.Messages([]int64{-5, -9}, 10)
+	if err != nil || len(msgs) != 1 || msgs[0].Text != "said during the wait" {
+		t.Fatalf("stored = %+v, %v", msgs, err)
 	}
 }
 
