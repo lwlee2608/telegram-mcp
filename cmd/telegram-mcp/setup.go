@@ -31,7 +31,7 @@ func runSetup(args []string) {
 	owner := flags.Bool("owner", false, "wait only for your DM to the bot with the connect code, and let the agent read your DMs to the bot")
 	code := flags.String("code", "", "connect code (digits) for a chat the bot is already in; random when empty")
 	_ = flags.Parse(args)
-	if msg := flagError(*code, *owner); msg != "" {
+	if msg := flagError(*code, *owner, *noWait, *group); msg != "" {
 		fmt.Fprintln(os.Stderr, "✗", msg)
 		os.Exit(2)
 	}
@@ -47,10 +47,12 @@ func runSetup(args []string) {
 	fmt.Println("Done. Restart Claude Code, then run /mcp to check.")
 }
 
-func flagError(code string, owner bool) string {
+func flagError(code string, owner, noWait, group bool) string {
 	switch {
 	case code != "" && !telegram.ValidCode(code):
 		return "--code must be 4 to 10 digits"
+	case owner && (noWait || group):
+		return "--owner waits only for your DM, so it cannot be used with --no-wait or --group"
 	case owner && code != "" && len(code) < 6:
 		return "--code must be at least 6 digits with --owner"
 	}

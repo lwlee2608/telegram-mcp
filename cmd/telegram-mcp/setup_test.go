@@ -8,20 +8,22 @@ import (
 
 func TestFlagErrorOwner(t *testing.T) {
 	cases := []struct {
-		code  string
-		owner bool
-		bad   bool
+		code                 string
+		owner, noWait, group bool
+		bad                  bool
 	}{
-		{"", false, false},
-		{"1234", false, false},
-		{"12a4", false, true},
-		{"", true, false},
-		{"12345", true, true},
-		{"123456", true, false},
+		{"", false, false, false, false},
+		{"1234", false, true, true, false},
+		{"12a4", false, false, false, true},
+		{"", true, false, false, false},
+		{"12345", true, false, false, true},
+		{"123456", true, false, false, false},
+		{"", true, true, false, true},
+		{"", true, false, true, true},
 	}
 	for _, tc := range cases {
-		if got := flagError(tc.code, tc.owner); (got != "") != tc.bad {
-			t.Errorf("flagError(%q, %v) = %q", tc.code, tc.owner, got)
+		if got := flagError(tc.code, tc.owner, tc.noWait, tc.group); (got != "") != tc.bad {
+			t.Errorf("flagError(%+v) = %q", tc, got)
 		}
 	}
 }
