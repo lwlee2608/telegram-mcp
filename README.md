@@ -61,7 +61,7 @@ In the default permission mode, Claude Code asks before each `send_message` call
 
 ## Reading
 
-Telegram keeps a bot's updates for 24 hours only, and never sends the bot its own posts. So each `read_messages` call fetches new updates into a local store, `~/.config/telegram-mcp/messages.json`, which keeps the last 500 messages of each allowed chat. `send_message` adds each post it makes. Messages from chats that are not allowed are not stored. Text and captions are stored; other kinds show as a placeholder such as `[photo]`. An edited message replaces its stored text.
+Telegram keeps a bot's updates for 24 hours only, and never sends the bot its own posts. So each `read_messages` call fetches new updates into a local store, `~/.config/telegram-mcp/messages.json`, which keeps the last 500 messages of each allowed chat. `send_message` adds each post it makes. Messages from chats that are not allowed are not stored, except `/connect` commands, which are kept for the next setup run. Text and captions are stored; other kinds show as a placeholder such as `[photo]`. An edited message replaces its stored text.
 
 The bot sees only messages sent while it is in the chat. In a group, a bot with privacy mode on (the default) sees only commands and replies to it, unless it is an admin. To read all group messages, send `/setprivacy` to @BotFather, pick the bot, and choose **Disable**. Then remove the bot from each group and add it again: Telegram applies the change only when the bot joins. The group stays allowed. `telegram-mcp status` shows whether privacy mode is off.
 
