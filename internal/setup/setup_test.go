@@ -219,7 +219,7 @@ func TestRunTimeoutKeepsToken(t *testing.T) {
 	r := newRun(t, api, token)
 
 	err := Run(context.Background(), r.opts)
-	if err == nil || !strings.Contains(err.Error(), "@news_bot") {
+	if err == nil || !strings.Contains(err.Error(), "@news_bot") || !strings.Contains(err.Error(), "remove it there first") {
 		t.Fatalf("err = %v", err)
 	}
 	if !api.waited() {

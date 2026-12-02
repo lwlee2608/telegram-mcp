@@ -72,7 +72,7 @@ func Run(ctx context.Context, opts Options) error {
 	}
 
 	if len(cfg.AllowedChats) == 0 {
-		return fmt.Errorf("no channel found; run setup again and add @%s with the link", bot.Username)
+		return fmt.Errorf("no channel found; run setup again and add @%[1]s with the link (if @%[1]s is already in the channel, remove it there first)", bot.Username)
 	}
 	fmt.Fprintf(opts.Out, "✓ Allowed chats: %d (%s)\n", len(cfg.AllowedChats), opts.ConfigDir)
 	return nil
@@ -115,6 +115,7 @@ func findChannels(ctx context.Context, client *telegram.Client, bot telegram.Use
 
 	link := fmt.Sprintf("https://t.me/%s?startchannel&admin=post_messages", bot.Username)
 	fmt.Fprintf(opts.Out, "→ Add @%s to your channel: %s\n", bot.Username, link)
+	fmt.Fprintf(opts.Out, "  If @%s is already in the channel, remove it there first.\n", bot.Username)
 	fmt.Fprintf(opts.Out, "  Waiting up to %s...\n", opts.Wait)
 	if opts.Open != nil {
 		opts.Open(link)
