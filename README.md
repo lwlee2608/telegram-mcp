@@ -11,14 +11,14 @@ Local stdio MCP server that lets Claude Code post to a Telegram channel through 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token.
 2. Add the bot to the channel as an admin with "Post messages".
 3. Build: `make build`
-4. Register with Claude Code (local scope, stored in `~/.claude.json`, not in the repo):
+4. Export `TELEGRAM_BOT_TOKEN` in the shell that starts Claude Code. The server inherits it, so the token is not saved in any Claude config.
+5. Register with Claude Code:
 
 ```sh
-export TELEGRAM_BOT_TOKEN=...   # or set it in your shell profile
-claude mcp add telegram -e TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" -- "$PWD/bin/telegram-mcp"
+claude mcp add telegram -- "$PWD/bin/telegram-mcp"
 ```
 
-Do not use `-s project`: it writes the token to `.mcp.json`, which is committed.
+Do not pass the token with `-e`: it saves a plaintext copy in `~/.claude.json` (or in the committed `.mcp.json` with `-s project`).
 
 In the default permission mode, Claude Code asks before each `send_message` call. Do not add it to `permissions.allow`. Auto or bypass modes may skip the prompt.
 
