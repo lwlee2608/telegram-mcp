@@ -935,3 +935,25 @@ func TestRunMigrationDuringWaitKeepsGroup(t *testing.T) {
 		t.Fatalf("stored = %+v", msgs)
 	}
 }
+
+func TestStatusOwnerOnly(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	keyring.MockInit()
+	t.Setenv(secret.EnvVar, "")
+	dir := t.TempDir()
+	_, _ = (secret.Store{Dir: dir}).Save(token)
+	out := &bytes.Buffer{}
+	opts := StatusOptions{ConfigDir: dir, BaseURL: api.srv.URL, Out: out}
+
+	if err := Status(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "no chat to post to") {
+		t.Fatalf("no owner: err = %v", err)
+	}
+	_ = config.Save(dir, config.Config{Owner: &config.Chat{ID: 42, Title: "Jason", Username: "jason", Type: "private"}})
+	out.Reset()
+	if err := Status(context.Background(), opts); err != nil {
+		t.Fatalf("err = %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "Ready to read DMs from @jason (Jason); no chat to post to yet") {
+		t.Fatalf("status:\n%s", out.String())
+	}
+}

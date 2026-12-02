@@ -127,6 +127,10 @@ func Status(ctx context.Context, opts StatusOptions) error {
 			fmt.Fprintf(opts.Out, "! Could not check: %s: %s\n", chat, reason)
 		}
 	}
+	if cfg.Owner != nil && len(cfg.AllowedChats) == 0 {
+		fmt.Fprintf(opts.Out, "Ready to read DMs from %s; no chat to post to yet.\n", cfg.Owner)
+		return nil
+	}
 	if ready == 0 {
 		return errors.New("no chat to post to; run setup")
 	}
