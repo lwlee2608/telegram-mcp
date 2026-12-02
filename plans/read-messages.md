@@ -26,7 +26,7 @@
 - **Build mode** — orchestrator; worker Opus 5.5 medium, reviewer Opus 5.5 high
 
 ## Progress
-Active: none · 8/8 tasks
+Active: 3 · 8/10 tasks
 
 ### Phase 1 — Read allowed groups and channels
 The agent can read what was said in an allowed group or channel, the bot's own posts included.
@@ -46,10 +46,15 @@ The agent can read private messages that the user sends to the bot; DMs from any
 - [x] Store and read DMs from that account only (internal/tools)
 **Verify:** `go test ./internal/... -run 'DM|Owner'` with a fake Bot API: a DM with the connect code during setup saves the owner; later DMs from the owner come back from the read tool, and a DM from another account does not.
 
+### Phase 3 — Keep reading a group after Telegram upgrades it
+A group that Telegram upgrades to a supergroup keeps its messages and history without a setup run, and status works for a user who only reads DMs.
+**Blocked by:** 2
+- [ ] When a read or setup sees an allowed group upgraded to a supergroup, move its allowlist entry and stored messages to the new id (internal/store, internal/tools, internal/setup)
+- [ ] Make status report an owner-only setup as ready to read DMs instead of failing with "no chat to post to" (internal/setup)
+**Verify:** `go test ./internal/... -run 'Migrat|Upgrade|StatusOwner'` with a fake Bot API: an allowed group sends the upgrade notice, then a message from the new supergroup id comes back from a read together with the group's earlier messages, and the allowlist holds the new id; status with only an owner set does not fail.
+
 ## Demo
 The user posts in Dota - Team Dev and DMs the bot, then asks the agent to summarize the group and to read the DM. The agent shows both. Before this, the user turns off privacy mode in @BotFather, then removes the bot from Dota - Team Dev and adds it again.
 
 ## Notes
-- A group upgraded to a supergroup gets a new id that is not allowed, so reads drop its messages until setup runs again (pre-existing allowlist gap; seen in Phase 1 review).
 - Two setup runs that prune at the same time can overwrite each other's config save (prune runs before the poll lock; Low). It can also undo an owner change after the old owner's DMs were deleted.
-- `status` fails with "no chat to post to" when only an owner is set and no chat is allowed (Phase 2 review; Low).
