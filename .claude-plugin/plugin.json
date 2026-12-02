@@ -1,6 +1,6 @@
 {
   "name": "telegram-mcp",
-  "description": "Post messages to your Telegram channel through your own bot. Run /telegram-mcp:setup first.",
+  "description": "Post messages to your Telegram channel through your own bot. Run /telegram-mcp:telegram-setup first.",
   "version": "0.1.0",
   "author": { "name": "lwlee2608" },
   "repository": "https://github.com/lwlee2608/telegram-mcp",
