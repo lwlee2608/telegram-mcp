@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"syscall"
 	"time"
 
@@ -38,6 +37,12 @@ type data struct {
 
 type Store struct {
 	Dir string
+	Bot string
+}
+
+func (s Store) isConnect(text string) bool {
+	_, ok := telegram.ConnectCode(text, s.Bot)
+	return ok
 }
 
 // LockPoll guards getUpdates: Telegram allows one poller per bot, and updates
@@ -88,7 +93,7 @@ func (s Store) Add(updates []telegram.Update, allowed func(int64) bool) error {
 			if m == nil {
 				continue
 			}
-			if (u.Message != nil || u.ChannelPost != nil) && m.Chat.Type != "private" && isConnect(m.Text) {
+			if (u.Message != nil || u.ChannelPost != nil) && m.Chat.Type != "private" && s.isConnect(m.Text) {
 				d.Connects = last(append(d.Connects, u), keepConnects)
 			}
 			if text := m.Content(); text != "" && allowed(m.Chat.ID) {
@@ -196,11 +201,6 @@ func (s Store) save(d data) error {
 		return err
 	}
 	return os.Rename(f.Name(), filepath.Join(s.Dir, fileName))
-}
-
-func isConnect(text string) bool {
-	f := strings.Fields(text)
-	return len(f) > 0 && (f[0] == "/connect" || strings.HasPrefix(f[0], "/connect@"))
 }
 
 func last[T any](s []T, n int) []T {

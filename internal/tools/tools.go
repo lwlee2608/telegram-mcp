@@ -131,17 +131,29 @@ func load(configDir string) (string, config.Config, error) {
 	return token, cfg, err
 }
 
-func fetch(ctx context.Context, st store.Store, client *telegram.Client, configDir string) (note string) {
+func pull(ctx context.Context, st store.Store, client *telegram.Client, configDir string) error {
 	lockCtx, cancel := context.WithTimeout(ctx, pollLockWait)
 	defer cancel()
 	unlock, err := st.LockPoll(lockCtx)
-	if err == nil {
-		defer unlock()
-		var cfg config.Config
-		if cfg, err = config.Load(configDir); err == nil {
-			_, err = st.Pull(ctx, client, cfg.Allowed)
-		}
+	if err != nil {
+		return err
 	}
+	defer unlock()
+	cfg, err := config.Load(configDir)
+	if err != nil {
+		return err
+	}
+	bot, err := client.GetMe(ctx)
+	if err != nil {
+		return err
+	}
+	st.Bot = bot.Username
+	_, err = st.Pull(ctx, client, cfg.Allowed)
+	return err
+}
+
+func fetch(ctx context.Context, st store.Store, client *telegram.Client, configDir string) (note string) {
+	err := pull(ctx, st, client, configDir)
 	if apiErr, ok := errors.AsType[*telegram.APIError](err); errors.Is(err, store.ErrBusy) || ok && apiErr.Code == 409 {
 		return "New messages could not be fetched: setup or another program is reading the bot's updates. These are the stored messages."
 	}

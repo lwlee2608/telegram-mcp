@@ -62,10 +62,10 @@ func TestStoreDedupesAndAppliesEdits(t *testing.T) {
 }
 
 func TestStoreSkipsChatsNotAllowedButKeepsConnects(t *testing.T) {
-	s := Store{Dir: t.TempDir()}
+	s := Store{Dir: t.TempDir(), Bot: "news_bot"}
 	dm := msg(5, 3, "/connect 424242")
 	dm.Message.Chat.Type = "private"
-	err := s.Add([]telegram.Update{msg(-1, 1, "secret"), msg(-1, 2, "/connect@news_bot 424242"), dm, msg(-2, 1, "ok")}, func(id int64) bool { return id == -2 })
+	err := s.Add([]telegram.Update{msg(-1, 1, "secret"), msg(-1, 2, "/connect@NEWS_bot 424242"), msg(-3, 1, "/connect@other_bot 424242"), msg(-3, 2, "/connect 424242 now"), dm, msg(-2, 1, "ok")}, func(id int64) bool { return id == -2 })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -170,7 +170,7 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 	if code == "" {
 		code = newCode()
 	}
-	st := store.Store{Dir: opts.ConfigDir}
+	st := store.Store{Dir: opts.ConfigDir, Bot: bot.Username}
 	lockCtx, cancel := context.WithTimeout(ctx, lockWait)
 	unlock, err := st.LockPoll(lockCtx)
 	cancel()
@@ -271,8 +271,8 @@ func joined(chat telegram.Chat, status string) bool {
 }
 
 func isConnect(text, bot, code string) bool {
-	f := strings.Fields(text)
-	return len(f) == 2 && f[1] == code && (f[0] == "/connect" || strings.EqualFold(f[0], "/connect@"+bot))
+	got, ok := telegram.ConnectCode(text, bot)
+	return ok && got == code
 }
 
 func Chats(updates []telegram.Update, bot, code string) []config.Chat {

@@ -88,6 +88,14 @@ func (u Update) Post() *Message {
 	return nil
 }
 
+func ConnectCode(text, bot string) (code string, ok bool) {
+	f := strings.Fields(text)
+	if len(f) == 2 && (f[0] == "/connect" || strings.EqualFold(f[0], "/connect@"+bot)) {
+		return f[1], true
+	}
+	return "", false
+}
+
 type Message struct {
 	MessageID       int64  `json:"message_id"`
 	Date            int64  `json:"date,omitempty"`
