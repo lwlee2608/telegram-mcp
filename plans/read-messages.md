@@ -26,7 +26,7 @@
 - **Build mode** — orchestrator; worker Opus 5.5 medium, reviewer Opus 5.5 high
 
 ## Progress
-Active: 1 · 6/8 tasks
+Active: 2 · 6/8 tasks
 
 ### Phase 1 — Read allowed groups and channels
 The agent can read what was said in an allowed group or channel, the bot's own posts included.
@@ -48,3 +48,7 @@ The agent can read private messages that the user sends to the bot; DMs from any
 
 ## Demo
 The user posts in Dota - Team Dev and DMs the bot, then asks the agent to summarize the group and to read the DM. The agent shows both. Before this, the user turns off privacy mode in @BotFather, then removes the bot from Dota - Team Dev and adds it again.
+
+## Notes
+- A group upgraded to a supergroup gets a new id that is not allowed, so reads drop its messages until setup runs again (pre-existing allowlist gap; seen in Phase 1 review).
+- Two setup runs that prune at the same time can overwrite each other's config save (prune runs before the poll lock; Low).
