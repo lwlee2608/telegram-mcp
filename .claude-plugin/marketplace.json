@@ -1,0 +1,14 @@
+{
+  "name": "telegram-mcp",
+  "owner": {
+    "name": "lwlee2608"
+  },
+  "plugins": [
+    {
+      "name": "telegram-mcp",
+      "source": "./",
+      "description": "Post messages to your Telegram channel through your own bot."
+    }
+  ],
+  "description": "telegram-mcp plugin: post to your Telegram channel through your own bot"
+}

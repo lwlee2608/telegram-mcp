@@ -328,7 +328,7 @@ func TestRunReaddedAllowedChannelEndsWait(t *testing.T) {
 	if time.Since(start) > time.Second {
 		t.Fatalf("waited %s for an already allowed channel", time.Since(start))
 	}
-	if !strings.Contains(r.out.String(), "already allowed") {
+	if !strings.Contains(r.out.String(), "already allowed: -1001") {
 		t.Fatalf("output: %s", r.out.String())
 	}
 }

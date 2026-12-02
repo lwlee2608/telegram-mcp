@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -146,8 +147,10 @@ func findChannels(ctx context.Context, client *telegram.Client, bot telegram.Use
 	_, _ = client.GetUpdates(ctx, offset, 0)
 
 	added := cfg.Add(found...)
-	if len(added) < len(found) {
-		fmt.Fprintln(opts.Out, "✓ Channel already allowed")
+	for _, chat := range found {
+		if !slices.ContainsFunc(added, func(a config.Chat) bool { return a.ID == chat.ID }) {
+			fmt.Fprintf(opts.Out, "✓ Channel already allowed: %s\n", chat)
+		}
 	}
 	return added, nil
 }
