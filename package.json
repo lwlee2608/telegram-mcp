@@ -1,0 +1,11 @@
+{
+  "name": "telegram-mcp",
+  "private": true,
+  "description": "Post messages to your Telegram channel through your own bot.",
+  "type": "module",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./pi/extension.ts"],
+    "skills": ["./skills"]
+  }
+}

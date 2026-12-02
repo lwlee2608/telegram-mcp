@@ -1,0 +1,48 @@
+#!/bin/sh
+# stdout carries MCP JSON-RPC; all other output must go to stderr.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+version=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$root/.claude-plugin/plugin.json" | head -n 1)
+[ -n "$version" ] || { echo "telegram-mcp: no version in plugin.json" >&2; exit 1; }
+
+case $(uname -s) in
+Darwin) os=darwin ;;
+Linux) os=linux ;;
+*) echo "telegram-mcp: unsupported OS $(uname -s)" >&2; exit 1 ;;
+esac
+case $(uname -m) in
+x86_64 | amd64) arch=amd64 ;;
+arm64 | aarch64) arch=arm64 ;;
+*) echo "telegram-mcp: unsupported CPU $(uname -m)" >&2; exit 1 ;;
+esac
+
+dir="${XDG_CACHE_HOME:-$HOME/.cache}/telegram-mcp/$version"
+bin="$dir/telegram-mcp"
+
+if [ ! -x "$bin" ]; then
+	name="telegram-mcp_${os}_${arch}"
+	url="${TELEGRAM_MCP_RELEASE_URL:-https://github.com/lwlee2608/telegram-mcp/releases/download/v$version}"
+	mkdir -p "$dir"
+	tmp=$(mktemp -d "$dir/.download.XXXXXX")
+	trap 'rm -rf "$tmp"' EXIT
+	echo "telegram-mcp: downloading $url/$name" >&2
+	curl -fsSL -o "$tmp/$name" "$url/$name" >&2
+	curl -fsSL -o "$tmp/checksums.txt" "$url/checksums.txt" >&2
+	want=$(awk -v n="$name" '$2 == n { print $1 }' "$tmp/checksums.txt")
+	if command -v sha256sum >/dev/null; then
+		got=$(sha256sum "$tmp/$name" | cut -d ' ' -f 1)
+	else
+		got=$(shasum -a 256 "$tmp/$name" | cut -d ' ' -f 1)
+	fi
+	if [ -z "$want" ] || [ "$want" != "$got" ]; then
+		echo "telegram-mcp: checksum mismatch for $name" >&2
+		exit 1
+	fi
+	chmod 755 "$tmp/$name"
+	mv -f "$tmp/$name" "$bin"
+	rm -rf "$tmp"
+	trap - EXIT
+fi
+
+exec "$bin" "$@"
