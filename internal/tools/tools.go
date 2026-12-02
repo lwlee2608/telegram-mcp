@@ -2,11 +2,13 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"strconv"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/lwlee2608/telegram-mcp/internal/config"
+	"github.com/lwlee2608/telegram-mcp/internal/secret"
 	"github.com/lwlee2608/telegram-mcp/internal/telegram"
 )
 
@@ -21,7 +23,7 @@ type SendMessageOutput struct {
 	Chat      string `json:"chat"`
 }
 
-func NewServer(client *telegram.Client, configDir, version string) *mcp.Server {
+func NewServer(configDir, baseURL, version string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "telegram-mcp", Version: version}, nil)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -29,6 +31,13 @@ func NewServer(client *telegram.Client, configDir, version string) *mcp.Server {
 		Description: "Post a plain text message to a Telegram channel as the bot. Only chats allowed by `telegram-mcp setup` are accepted.",
 		Annotations: &mcp.ToolAnnotations{Title: "Send Telegram message"},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in SendMessageInput) (*mcp.CallToolResult, SendMessageOutput, error) {
+		token, err := secret.Store{Dir: configDir}.Load()
+		if err != nil {
+			return nil, SendMessageOutput{}, err
+		}
+		if token == "" {
+			return nil, SendMessageOutput{}, errors.New("no bot token; run the setup skill or `telegram-mcp setup`")
+		}
 		cfg, err := config.Load(configDir)
 		if err != nil {
 			return nil, SendMessageOutput{}, err
@@ -37,7 +46,7 @@ func NewServer(client *telegram.Client, configDir, version string) *mcp.Server {
 		if err != nil {
 			return nil, SendMessageOutput{}, err
 		}
-		msg, err := client.SendMessage(ctx, strconv.FormatInt(chat.ID, 10), in.Text)
+		msg, err := telegram.NewClient(token, baseURL).SendMessage(ctx, strconv.FormatInt(chat.ID, 10), in.Text)
 		if err != nil {
 			return nil, SendMessageOutput{}, err
 		}

@@ -9,7 +9,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/lwlee2608/telegram-mcp/internal/config"
-	"github.com/lwlee2608/telegram-mcp/internal/secret"
 	"github.com/lwlee2608/telegram-mcp/internal/telegram"
 	"github.com/lwlee2608/telegram-mcp/internal/tools"
 )
@@ -44,14 +43,7 @@ func serve() {
 		os.Exit(1)
 	}
 
-	token, err := secret.Store{Dir: dir}.Load()
-	if err != nil || token == "" {
-		slog.Error("no bot token; run `telegram-mcp setup` or set "+secret.EnvVar, "error", err)
-		os.Exit(1)
-	}
-
-	client := telegram.NewClient(token, telegram.DefaultBaseURL)
-	server := tools.NewServer(client, dir, AppVersion)
+	server := tools.NewServer(dir, telegram.DefaultBaseURL, AppVersion)
 
 	if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		slog.Error("server stopped", "error", err)

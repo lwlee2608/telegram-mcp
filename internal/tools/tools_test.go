@@ -1,0 +1,89 @@
+package tools
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/zalando/go-keyring"
+
+	"github.com/lwlee2608/telegram-mcp/internal/config"
+	"github.com/lwlee2608/telegram-mcp/internal/secret"
+)
+
+const token = "123456:AAH-abcdefghijklmnopqrstuvwxyz_0123"
+
+func call(t *testing.T, dir, baseURL string) *mcp.CallToolResult {
+	t.Helper()
+	ctx := context.Background()
+	ct, st := mcp.NewInMemoryTransports()
+	if _, err := NewServer(dir, baseURL, "test").Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "send_message", Arguments: map[string]any{"text": "hi"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func text(res *mcp.CallToolResult) string {
+	var b strings.Builder
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			b.WriteString(tc.Text)
+		}
+	}
+	return b.String()
+}
+
+func TestSendMessageWithoutToken(t *testing.T) {
+	keyring.MockInit()
+	t.Setenv(secret.EnvVar, "")
+
+	res := call(t, t.TempDir(), "http://127.0.0.1:1")
+	if !res.IsError || !strings.Contains(text(res), "no bot token") {
+		t.Fatalf("result = %v %q", res.IsError, text(res))
+	}
+}
+
+func TestSendMessageLoadsTokenPerCall(t *testing.T) {
+	keyring.MockInit()
+	t.Setenv(secret.EnvVar, "")
+	dir := t.TempDir()
+	if err := config.Save(dir, config.Config{AllowedChats: []config.Chat{{ID: -1001, Title: "News"}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	var path, body string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":7,"chat":{"id":-1001}}}`)
+	}))
+	defer api.Close()
+
+	if res := call(t, dir, api.URL); !res.IsError {
+		t.Fatal("sent without a token")
+	}
+	if _, err := (secret.Store{Dir: dir}).Save(token); err != nil {
+		t.Fatal(err)
+	}
+	res := call(t, dir, api.URL)
+	if res.IsError {
+		t.Fatalf("error: %q", text(res))
+	}
+	if path != "/bot"+token+"/sendMessage" || !strings.Contains(body, `"chat_id":"-1001"`) {
+		t.Fatalf("request = %s %s", path, body)
+	}
+}
