@@ -877,3 +877,142 @@ func TestRunCheckEdgeCases(t *testing.T) {
 		}
 	}
 }
+
+func basicGroup(t *testing.T, r *run) store.Store {
+	t.Helper()
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -10, Title: "Basic", Type: "group"}}})
+	st := store.Store{Dir: r.opts.ConfigDir}
+	old := post(-10, "group", "before the upgrade")
+	old.Message.MessageID, old.Message.Date = 7, 1
+	if err := st.Add([]telegram.Update{old}, func(int64) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func TestRunUpgradeInPruneKeepsHistory(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	api.migrated[-10] = -1000010
+	api.members[-1000010] = telegram.ChatMember{Status: "member"}
+	r := newRun(t, api, token)
+	r.opts.NoWait = true
+	st := basicGroup(t, r)
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if a := r.allowed(); len(a) != 1 || a[0] != (config.Chat{ID: -1000010, Title: "Basic", Type: "supergroup", MigratedFrom: -10}) {
+		t.Fatalf("allowed = %+v", a)
+	}
+	if msgs, _ := st.Messages([]int64{-1000010}, 10); len(msgs) != 1 || msgs[0].Text != "before the upgrade" {
+		t.Fatalf("stored = %+v", msgs)
+	}
+}
+
+func TestRunUpgradeInPruneBusyChangesNothing(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	api.migrated[-10] = -1000010
+	api.members[-1000010] = telegram.ChatMember{Status: "member"}
+	r := newRun(t, api, token)
+	r.opts.NoWait = true
+	st := basicGroup(t, r)
+	unlock, err := st.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if err := Run(ctx, r.opts); !errors.Is(err, store.ErrBusy) {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(r.out.String(), "new id") {
+		t.Fatalf("output:\n%s", r.out.String())
+	}
+	if a := r.allowed(); len(a) != 1 || a[0].ID != -10 {
+		t.Fatalf("allowed = %+v", a)
+	}
+	if msgs, _ := st.Messages([]int64{-10}, 10); len(msgs) != 1 {
+		t.Fatalf("history moved: %+v", msgs)
+	}
+}
+
+func TestRunUpgradeInPruneKeepsConfigSavedByRead(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	api.migrated[-10] = -1000010
+	api.members[-1000010] = telegram.ChatMember{Status: "member"}
+	api.members[-3] = telegram.ChatMember{Status: "left"}
+	r := newRun(t, api, token)
+	r.opts.NoWait = true
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -10, Title: "Basic", Type: "group"}, {ID: -3, Title: "Left", Type: "group"}}})
+	unlock, err := store.Store{Dir: r.opts.ConfigDir}.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error)
+	go func() { done <- Run(context.Background(), r.opts) }()
+	time.Sleep(200 * time.Millisecond)
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -1000010, Title: "Basic", Type: "supergroup"}, {ID: -3, Title: "Left", Type: "group"}, {ID: -9, Title: "Read", Type: "supergroup"}}})
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, c := range r.allowed() {
+		ids = append(ids, c.ID)
+	}
+	if fmt.Sprint(ids) != "[-1000010 -9]" {
+		t.Fatalf("allowed = %v\n%s", ids, r.out.String())
+	}
+}
+
+func TestRunMigrationDuringWaitKeepsGroup(t *testing.T) {
+	wait := []telegram.Update{post(-1000010, "supergroup", "after the upgrade"), post(-10, "group", ""), post(-1000010, "supergroup", ""), memberIn(-6, "supergroup", "member")}
+	wait[0].Message.MessageID, wait[0].Message.Date = 2, 2
+	wait[1].Message.MigrateTo, wait[2].Message.MigrateFrom = -1000010, -10
+	api := newFakeAPI(t, nil, wait)
+	api.members[-10] = telegram.ChatMember{Status: "member"}
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Group = true
+	st := basicGroup(t, r)
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, c := range r.allowed() {
+		ids = append(ids, c.ID)
+	}
+	if fmt.Sprint(ids) != "[-1000010 -6]" {
+		t.Fatalf("allowed = %v\n%s", ids, r.out.String())
+	}
+	msgs, _ := st.Messages([]int64{-1000010}, 10)
+	if len(msgs) != 2 || msgs[0].Text != "before the upgrade" || msgs[1].Text != "after the upgrade" {
+		t.Fatalf("stored = %+v", msgs)
+	}
+}
+
+func TestStatusOwnerOnly(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	keyring.MockInit()
+	t.Setenv(secret.EnvVar, "")
+	dir := t.TempDir()
+	_, _ = (secret.Store{Dir: dir}).Save(token)
+	out := &bytes.Buffer{}
+	opts := StatusOptions{ConfigDir: dir, BaseURL: api.srv.URL, Out: out}
+
+	if err := Status(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "no chat to post to") {
+		t.Fatalf("no owner: err = %v", err)
+	}
+	_ = config.Save(dir, config.Config{Owner: &config.Chat{ID: 42, Title: "Jason", Username: "jason", Type: "private"}})
+	out.Reset()
+	if err := Status(context.Background(), opts); err != nil {
+		t.Fatalf("err = %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "Ready to read DMs from @jason (Jason); no chat to post to yet") {
+		t.Fatalf("status:\n%s", out.String())
+	}
+}

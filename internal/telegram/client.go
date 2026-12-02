@@ -118,6 +118,21 @@ type Message struct {
 	Text            string `json:"text,omitempty"`
 	Caption         string `json:"caption,omitempty"`
 	Kind            string `json:"kind,omitempty"`
+	MigrateTo       int64  `json:"migrate_to_chat_id,omitempty"`
+	MigrateFrom     int64  `json:"migrate_from_chat_id,omitempty"`
+}
+
+// Telegram gives a group upgraded to a supergroup a new id, and tells both
+// sides: the old group gets migrate_to, the new supergroup migrate_from.
+func (u Update) Migration() (from, to int64) {
+	switch m := u.Message; {
+	case m == nil:
+	case m.MigrateTo != 0 && m.Chat.Type == "group":
+		return m.Chat.ID, m.MigrateTo
+	case m.MigrateFrom != 0 && m.Chat.Type == "supergroup":
+		return m.MigrateFrom, m.Chat.ID
+	}
+	return 0, 0
 }
 
 // Ordered so that a message with several of these keys gets the specific one:

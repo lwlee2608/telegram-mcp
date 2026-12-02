@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lwlee2608/telegram-mcp/internal/config"
 	"github.com/lwlee2608/telegram-mcp/internal/telegram"
 )
 
@@ -69,40 +70,74 @@ func (s Store) LockPoll(ctx context.Context) (unlock func(), err error) {
 }
 
 // Pull stores each batch of pending updates before the next getUpdates call
-// confirms it. The caller holds LockPoll.
-func (s Store) Pull(ctx context.Context, client *telegram.Client, allowed func(int64) bool) (offset int64, err error) {
+// confirms it. The caller holds LockPoll and loaded cfg under it.
+func (s Store) Pull(ctx context.Context, client *telegram.Client, cfg *config.Config) (offset int64, err error) {
 	for {
 		batch, err := client.GetUpdates(ctx, offset, 0)
 		if err != nil || len(batch) == 0 {
 			return offset, err
 		}
-		if err := s.Add(batch, allowed); err != nil {
+		if err := s.AddBatch(batch, cfg, nil); err != nil {
 			return offset, err
 		}
 		offset = batch[len(batch)-1].UpdateID + 1
 	}
 }
 
-// Add stores messages from allowed chats and keeps /connect commands for setup.
-func (s Store) Add(updates []telegram.Update, allowed func(int64) bool) error {
-	return s.update(func(d *data) {
-		for _, u := range updates {
-			m := u.Post()
-			if m == nil {
-				continue
-			}
-			if code, ok := telegram.ConnectCode(m.Text, s.Bot); ok && (u.Message != nil || u.ChannelPost != nil) {
-				if m.Chat.Type != "private" {
-					d.Connects = last(append(d.Connects, u), keepConnects)
-				} else if m.From != nil && telegram.ValidCode(code) {
-					d.addDMConnect(u.UpdateID, m, code)
-				}
-			}
-			if text := m.Content(); text != "" && allowed(m.Chat.ID) {
-				d.put(m.Chat.ID, Message{ID: m.MessageID, Date: m.Date, From: m.Sender(), Text: text})
-			}
+// AddBatch stores a getUpdates batch from the chats cfg can read, and from
+// those also allows. When an allowed group was upgraded to a supergroup, it
+// moves the group in cfg and its messages to the new id, then saves cfg.
+// Messages move first, so a batch that is fetched again repairs a failed save.
+// The caller holds LockPoll and loaded cfg under it.
+func (s Store) AddBatch(batch []telegram.Update, cfg *config.Config, also func(int64) bool) error {
+	moves := map[int64]int64{}
+	for _, u := range batch {
+		if from, to := u.Migration(); cfg.Migrate(from, to) {
+			moves[from] = to
+		}
+	}
+	allowed := func(id int64) bool {
+		_, moved := moves[id]
+		return moved || cfg.Readable().Allowed(id) || also != nil && also(id)
+	}
+	err := s.update(func(d *data) {
+		s.add(d, batch, allowed)
+		for from, to := range moves {
+			d.move(from, to)
 		}
 	})
+	if err != nil || len(moves) == 0 {
+		return err
+	}
+	return config.Save(s.Dir, *cfg)
+}
+
+func (s Store) MoveChat(from, to int64) error {
+	return s.update(func(d *data) { d.move(from, to) })
+}
+
+// Add stores messages from allowed chats and keeps /connect commands for setup.
+func (s Store) Add(updates []telegram.Update, allowed func(int64) bool) error {
+	return s.update(func(d *data) { s.add(d, updates, allowed) })
+}
+
+func (s Store) add(d *data, updates []telegram.Update, allowed func(int64) bool) {
+	for _, u := range updates {
+		m := u.Post()
+		if m == nil {
+			continue
+		}
+		if code, ok := telegram.ConnectCode(m.Text, s.Bot); ok && (u.Message != nil || u.ChannelPost != nil) {
+			if m.Chat.Type != "private" {
+				d.Connects = last(append(d.Connects, u), keepConnects)
+			} else if m.From != nil && telegram.ValidCode(code) {
+				d.addDMConnect(u.UpdateID, m, code)
+			}
+		}
+		if text := m.Content(); text != "" && allowed(m.Chat.ID) {
+			d.put(m.Chat.ID, Message{ID: m.MessageID, Date: m.Date, From: m.Sender(), Text: text})
+		}
+	}
 }
 
 // A DM /connect comes from anyone who knows the bot, so keep only what setup
@@ -154,15 +189,25 @@ func (s Store) Messages(chats []int64, count int) ([]Message, error) {
 	return last(all, count), nil
 }
 
+// A group upgraded to a supergroup keeps its old messages under the new id,
+// and the supergroup numbers its messages anew, so an id alone is not unique.
+// An edit keeps the date the message was sent.
 func (d *data) put(chat int64, m Message) {
 	msgs := d.Chats[chat]
-	if i := slices.IndexFunc(msgs, func(x Message) bool { return x.ID == m.ID }); i >= 0 {
+	if i := slices.IndexFunc(msgs, func(x Message) bool { return x.ID == m.ID && x.Date == m.Date }); i >= 0 {
 		msgs[i] = m
 	} else {
 		msgs = append(msgs, m)
-		slices.SortFunc(msgs, func(a, b Message) int { return cmp.Compare(a.ID, b.ID) })
+		slices.SortFunc(msgs, func(a, b Message) int { return cmp.Or(cmp.Compare(a.Date, b.Date), cmp.Compare(a.ID, b.ID)) })
 	}
 	d.Chats[chat] = last(msgs, keepPerChat)
+}
+
+func (d *data) move(from, to int64) {
+	for _, m := range d.Chats[from] {
+		d.put(to, m)
+	}
+	delete(d.Chats, from)
 }
 
 func (s Store) update(fn func(*data)) error {

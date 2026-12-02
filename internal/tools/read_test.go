@@ -34,10 +34,11 @@ type fakeBot struct {
 	batch    int
 	polling  bool
 	conflict bool
+	migrated map[int64]int64
 }
 
 func newFakeBot(t *testing.T) *fakeBot {
-	f := &fakeBot{batch: 100, clock: 1_700_000_000}
+	f := &fakeBot{batch: 100, clock: 1_700_000_000, migrated: map[int64]int64{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -105,6 +106,11 @@ func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		reply(telegram.ChatMember{Status: "administrator", CanPostMessages: true})
 	case "sendMessage":
+		if to := f.migrated[chat]; to != 0 {
+			f.mu.Unlock()
+			fmt.Fprintf(w, `{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":%d}}`, to)
+			return
+		}
 		f.nextID++
 		m := telegram.Message{MessageID: f.nextID, Date: f.tick(), Chat: telegram.Chat{ID: chat, Type: "supergroup"}, From: &telegram.User{ID: 1, FirstName: "News Bot"}, Text: p.Text}
 		f.mu.Unlock()
@@ -397,4 +403,135 @@ func TestReadOwnerDMConnectConsumedByRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkOwnerDMs(t, api, dir)
+}
+
+func (f *fakeBot) migrate(from, to int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, m := range []*telegram.Message{
+		{Chat: telegram.Chat{ID: from, Type: "group", Title: "T"}, MigrateTo: to},
+		{Chat: telegram.Chat{ID: to, Type: "supergroup", Title: "T"}, MigrateFrom: from},
+	} {
+		f.nextID++
+		m.MessageID, m.Date = f.nextID, f.tick()
+		f.queue = append(f.queue, telegram.Update{UpdateID: f.nextID, Message: m})
+	}
+}
+
+func TestReadMigratedGroupKeepsHistory(t *testing.T) {
+	for _, batch := range []int{100, 1} {
+		t.Run(fmt.Sprint("batch ", batch), func(t *testing.T) {
+			api := newFakeBot(t)
+			api.batch = batch
+			dir := setupDir(t, config.Chat{ID: -5, Title: "Dota", Type: "group"})
+			call := connect(t, dir, api.srv.URL)
+			api.post(-5, "group", "Ann", "before")
+			read(t, call, map[string]any{"chat": "-5"})
+
+			want := "Ann: before | Bob: first in supergroup | Ann: after"
+			if batch > 1 {
+				api.post(-1005, "supergroup", "Bob", "first in supergroup")
+				api.migrate(-5, -1005)
+			} else {
+				api.migrate(-5, -1005)
+				api.post(-1005, "supergroup", "Bob", "first in supergroup")
+			}
+			api.post(-1005, "supergroup", "Ann", "after")
+			out := read(t, call, map[string]any{"chat": "-5"})
+			if got := lines(out); got != want || out.Note != "" {
+				t.Fatalf("got %q note %q", got, out.Note)
+			}
+			if out.Messages[0].Chat != "-1005 (Dota)" {
+				t.Fatalf("chat = %q", out.Messages[0].Chat)
+			}
+			cfg, _ := config.Load(dir)
+			if len(cfg.AllowedChats) != 1 || cfg.AllowedChats[0] != (config.Chat{ID: -1005, Title: "Dota", Type: "supergroup", MigratedFrom: -5}) {
+				t.Fatalf("allowed = %+v", cfg.AllowedChats)
+			}
+
+			api.post(-1005, "supergroup", "Ann", "later")
+			if got := lines(read(t, call, map[string]any{"chat": "-1005"})); got != want+" | Ann: later" {
+				t.Fatalf("later = %q", got)
+			}
+			for _, chat := range []string{"-1005", "-5", ""} {
+				if res := call("send_message", map[string]any{"chat": chat, "text": "hi"}); res.IsError {
+					t.Fatalf("send to %q: %s", chat, text(res))
+				}
+			}
+		})
+	}
+}
+
+func TestSendMessageToUpgradedGroupMigratesAndRetries(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, config.Chat{ID: -5, Title: "Dota", Type: "group"}, channel)
+	call := connect(t, dir, api.srv.URL)
+	api.post(-5, "group", "Ann", "before")
+	read(t, call, nil)
+	api.mu.Lock()
+	api.migrated[-5] = -1005
+	api.mu.Unlock()
+
+	res := call("send_message", map[string]any{"chat": "-5", "text": "hi"})
+	if res.IsError {
+		t.Fatalf("send: %s", text(res))
+	}
+	if out, _ := json.Marshal(res.StructuredContent); !strings.Contains(string(out), `"chat_id":-1005`) {
+		t.Fatalf("out = %s", out)
+	}
+	if cfg, _ := config.Load(dir); !cfg.Allowed(-1005) || cfg.Allowed(-5) || !cfg.Allowed(-1001) {
+		t.Fatalf("allowed = %+v", cfg.AllowedChats)
+	}
+	if got := lines(read(t, call, map[string]any{"chat": "-5"})); got != "Ann: before | News Bot: hi" {
+		t.Fatalf("got %q", got)
+	}
+	if res := call("send_message", map[string]any{"chat": "-5", "text": "again"}); res.IsError {
+		t.Fatalf("send again: %s", text(res))
+	}
+
+	api.mu.Lock()
+	api.migrated[-1001] = -1002
+	api.mu.Unlock()
+	if res := call("send_message", map[string]any{"chat": "@news", "text": "x"}); !res.IsError {
+		t.Fatal("migrated a channel")
+	}
+	if cfg, _ := config.Load(dir); !cfg.Allowed(-1001) || cfg.Allowed(-1002) {
+		t.Fatalf("allowed = %+v", cfg.AllowedChats)
+	}
+}
+
+func TestSendMessageMigrationWhileSetupWaitsSaysRetry(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, config.Chat{ID: -5, Title: "Dota", Type: "group"})
+	api.migrated[-5] = -1005
+	unlock, err := store.Store{Dir: dir}.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	res := connect(t, dir, api.srv.URL)("send_message", map[string]any{"chat": "-5", "text": "hi"})
+	if !res.IsError || !strings.Contains(text(res), "was upgraded to a supergroup with id -1005") || !strings.Contains(text(res), "retry after") {
+		t.Fatalf("result = %v %q", res.IsError, text(res))
+	}
+}
+
+func TestReadMigrationFromChatNotAllowedChangesNothing(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, group)
+	before, _ := os.ReadFile(filepath.Join(dir, "config.json"))
+	api.migrate(-7, -1007)
+	api.post(-1007, "supergroup", "Eve", "not allowed")
+	api.migrate(-2, -1002)
+	api.post(-2, "supergroup", "Ann", "hello team")
+
+	if got := lines(read(t, connect(t, dir, api.srv.URL), nil)); got != "Ann: hello team" {
+		t.Fatalf("got %q", got)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, "config.json")); string(after) != string(before) {
+		t.Fatalf("config changed:\n%s", after)
+	}
+	if msgs, _ := (store.Store{Dir: dir}).Messages([]int64{-7, -1007}, 10); len(msgs) != 0 {
+		t.Fatalf("stored = %+v", msgs)
+	}
 }

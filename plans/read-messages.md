@@ -26,7 +26,7 @@
 - **Build mode** — orchestrator; worker Opus 5.5 medium, reviewer Opus 5.5 high
 
 ## Progress
-Active: 3 · 8/10 tasks
+Active: 3 · 10/10 tasks
 
 ### Phase 1 — Read allowed groups and channels
 The agent can read what was said in an allowed group or channel, the bot's own posts included.
@@ -49,8 +49,8 @@ The agent can read private messages that the user sends to the bot; DMs from any
 ### Phase 3 — Keep reading a group after Telegram upgrades it
 A group that Telegram upgrades to a supergroup keeps its messages and history without a setup run, and status works for a user who only reads DMs.
 **Blocked by:** 2
-- [ ] When a read or setup sees an allowed group upgraded to a supergroup, move its allowlist entry and stored messages to the new id (internal/store, internal/tools, internal/setup)
-- [ ] Make status report an owner-only setup as ready to read DMs instead of failing with "no chat to post to" (internal/setup)
+- [x] When a read or setup sees an allowed group upgraded to a supergroup, move its allowlist entry and stored messages to the new id (internal/store, internal/tools, internal/setup)
+- [x] Make status report an owner-only setup as ready to read DMs instead of failing with "no chat to post to" (internal/setup)
 **Verify:** `go test ./internal/... -run 'Migrat|Upgrade|StatusOwner'` with a fake Bot API: an allowed group sends the upgrade notice, then a message from the new supergroup id comes back from a read together with the group's earlier messages, and the allowlist holds the new id; status with only an owner set does not fail.
 
 ## Demo
