@@ -274,14 +274,21 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 	}
 
 	added := cfg.Add(found...)
+	var oldOwner *config.Chat
 	if len(owners) == 1 {
 		if cfg.Owner != nil && cfg.Owner.ID != owners[0].ID {
-			fmt.Fprintf(opts.Out, "! Owner changed from %s to %s\n", cfg.Owner, owners[0])
+			oldOwner = cfg.Owner
+			fmt.Fprintf(opts.Out, "! Owner changed from %s to %s; its stored DMs are deleted\n", cfg.Owner, owners[0])
 		}
 		cfg.Owner = &owners[0]
 	}
 	if err := config.Save(opts.ConfigDir, *cfg); err != nil {
 		return nil, err
+	}
+	if oldOwner != nil {
+		if err := st.DeleteChat(oldOwner.ID); err != nil {
+			return nil, err
+		}
 	}
 	if opts.Owner {
 		fmt.Fprintf(opts.Out, "✓ Owner recorded: %s; the agent can read this account's DMs to @%s\n", cfg.Owner, bot.Username)

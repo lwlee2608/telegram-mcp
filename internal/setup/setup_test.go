@@ -653,6 +653,10 @@ func TestRunOwnerChanged(t *testing.T) {
 	r.opts.Code = "424242"
 	r.opts.Owner = true
 	_ = config.Save(r.opts.ConfigDir, config.Config{Owner: &config.Chat{ID: 41, Title: "Old", Type: "private"}})
+	st := store.Store{Dir: r.opts.ConfigDir}
+	if err := st.Add([]telegram.Update{dm(41, "Old", "old secret"), post(-5, "supergroup", "group talk")}, func(int64) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := Run(context.Background(), r.opts); err != nil {
 		t.Fatal(err)
@@ -662,6 +666,12 @@ func TestRunOwnerChanged(t *testing.T) {
 	}
 	if cfg, _ := config.Load(r.opts.ConfigDir); cfg.Owner == nil || cfg.Owner.ID != 42 {
 		t.Fatalf("owner = %+v", cfg.Owner)
+	}
+	if msgs, _ := st.Messages([]int64{41}, 10); len(msgs) != 0 {
+		t.Fatalf("old owner's DMs kept: %+v", msgs)
+	}
+	if msgs, _ := st.Messages([]int64{-5}, 10); len(msgs) != 1 {
+		t.Fatalf("group messages = %+v", msgs)
 	}
 }
 

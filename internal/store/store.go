@@ -120,6 +120,10 @@ func (s Store) Connects() ([]telegram.Update, error) {
 	return append(d.Connects, d.DMConnects...), err
 }
 
+func (s Store) DeleteChat(id int64) error {
+	return s.update(func(d *data) { delete(d.Chats, id) })
+}
+
 func (s Store) ClearConnects(dm bool) error {
 	return s.update(func(d *data) {
 		if dm {
