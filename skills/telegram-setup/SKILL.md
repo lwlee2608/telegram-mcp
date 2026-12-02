@@ -10,7 +10,7 @@ The launcher is `../../scripts/telegram-mcp`, relative to this skill directory. 
 The user cannot see a command's output until the command ends. So get every fact the user needs before the long command starts, and tell the user each step in plain words.
 
 1. Run `<launcher> status`. It is fast and changes nothing.
-   - It prints "Ready." and the user only asked to check: report the bot and the chats that can post. Stop.
+   - The user only asked to check: report the result, whatever it is, and stop. Offer setup when it is not "Ready."; run setup only after the user agrees.
    - It says there is no bot token, or the user wants another bot: tell the user to create a bot with @BotFather (`/newbot`) if needed and copy its token to the clipboard. Wait until the user says it is copied.
 2. Run `<launcher> setup --no-register --no-wait`. It saves a new token from the clipboard, prints the bot as "Token valid: @<bot>", and checks each allowed chat. It removes a chat the bot is no longer in and prints "Removed". Report "Bot changed" and "Removed" lines to the user. If the user only wanted a new token, stop here.
 3. Make a connect code: run `od -An -N4 -tu4 /dev/urandom` and use the last 6 digits.
