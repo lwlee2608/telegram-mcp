@@ -90,7 +90,10 @@ func TestStoreNonTextPlaceholders(t *testing.T) {
 		{"update_id":1,"message":{"message_id":1,"date":1,"chat":{"id":-1},"photo":[{}],"caption":"sunset"}},
 		{"update_id":2,"message":{"message_id":2,"date":2,"chat":{"id":-1},"animation":{},"document":{}}},
 		{"update_id":3,"message":{"message_id":3,"date":3,"chat":{"id":-1},"new_chat_members":[{}]}},
-		{"update_id":4,"channel_post":{"message_id":4,"date":4,"chat":{"id":-1},"sender_chat":{"id":-1,"title":"News"},"video_note":{}}}
+		{"update_id":4,"channel_post":{"message_id":4,"date":4,"chat":{"id":-1},"sender_chat":{"id":-1,"title":"News"},"video_note":{}}},
+		{"update_id":5,"message":{"message_id":5,"date":5,"chat":{"id":-1},"story":{}}},
+		{"update_id":6,"message":{"message_id":6,"date":6,"chat":{"id":-1},"paid_media":{},"caption":"pay"}},
+		{"update_id":7,"message":{"message_id":7,"date":7,"chat":{"id":-1},"pinned_message":{}}}
 	]`
 	if err := json.Unmarshal([]byte(raw), &updates); err != nil {
 		t.Fatal(err)
@@ -104,7 +107,7 @@ func TestStoreNonTextPlaceholders(t *testing.T) {
 	for _, m := range msgs {
 		got = append(got, m.From+": "+m.Text)
 	}
-	if fmt.Sprintf("%q", got) != `[": [photo] sunset" ": [animation]" "News: [video note]"]` {
+	if fmt.Sprintf("%q", got) != `[": [photo] sunset" ": [animation]" "News: [video note]" ": [story]" ": [paid media] pay"]` {
 		t.Fatalf("got %q", got)
 	}
 }

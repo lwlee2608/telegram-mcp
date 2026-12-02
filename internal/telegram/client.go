@@ -102,7 +102,7 @@ type Message struct {
 
 // Ordered so that a message with several of these keys gets the specific one:
 // an animation also has "document", a venue also has "location".
-var kinds = []string{"animation", "photo", "video", "video_note", "voice", "audio", "sticker", "document", "poll", "venue", "location", "contact", "dice"}
+var kinds = []string{"paid_media", "animation", "photo", "video", "video_note", "voice", "audio", "sticker", "document", "story", "game", "invoice", "giveaway", "giveaway_winners", "checklist", "poll", "venue", "location", "contact", "dice"}
 
 func (m *Message) UnmarshalJSON(data []byte) error {
 	type plain Message
