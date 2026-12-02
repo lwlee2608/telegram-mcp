@@ -22,12 +22,12 @@ url="https://github.com/lwlee2608/telegram-mcp/releases/download/v$version"
 if [ -n "${TELEGRAM_MCP_RELEASE_URL:-}" ]; then
 	dir="${XDG_CACHE_HOME:-$HOME/.cache}/telegram-mcp/dev"
 	url=$TELEGRAM_MCP_RELEASE_URL
-	rm -f "$dir/telegram-mcp"
 fi
-bin="$dir/telegram-mcp"
+name="telegram-mcp_${os}_${arch}"
+bin="$dir/$name"
+[ -z "${TELEGRAM_MCP_RELEASE_URL:-}" ] || rm -f "$bin"
 
 if [ ! -x "$bin" ]; then
-	name="telegram-mcp_${os}_${arch}"
 	mkdir -p "$dir"
 	tmp=$(mktemp -d "$dir/.download.XXXXXX")
 	trap 'rm -rf "$tmp"' EXIT
