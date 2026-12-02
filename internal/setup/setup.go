@@ -124,6 +124,9 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 	}
 	fmt.Fprintf(opts.Out, "→ Add @%s to your %s: %s\n", bot.Username, kind, link)
 	fmt.Fprintf(opts.Out, "  If @%s is already in the %s, remove it there first.\n", bot.Username, kind)
+	if opts.Group {
+		fmt.Fprintf(opts.Out, "  Or, in the group, use Add members and search @%s.\n", bot.Username)
+	}
 	fmt.Fprintf(opts.Out, "  Waiting up to %s...\n", opts.Wait)
 	if opts.Open != nil {
 		opts.Open(link)

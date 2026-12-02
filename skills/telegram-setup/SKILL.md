@@ -10,7 +10,7 @@ The launcher is `../../scripts/telegram-mcp`, relative to this skill directory. 
 1. Ask the user whether to add a channel or a group, unless the request already says which. In a channel, posts show under the channel name. In a group, they show as the bot.
 2. Before you run anything, tell the user:
    - Create a bot with @BotFather (`/newbot`) if they do not have one, and copy its token to the clipboard. Setup reads the token from the clipboard. Never ask the user to paste the token into the chat, and never print it.
-   - Setup opens a Telegram link. Within 2 minutes, pick the chat in it: for a channel, add the bot as admin; for a group, add the bot as a member. If the bot is already in that chat, remove it there first.
+   - Setup opens a Telegram link. Within 2 minutes, pick the chat in it: for a channel, add the bot as admin; for a group, add the bot as a member, from the link or from the group's Add members screen. If the bot is already in that chat, remove it there first.
 
    Wait until the user says the token is copied. If a token is already saved, setup uses it, so the user can skip the copy.
 3. Run `<launcher> setup --no-register`, with `--group` added for a group. Give the command at least 3 minutes: set the tool timeout to 180000 ms when the tool has one. `--no-register` is required: the plugin or package already registers the server.
