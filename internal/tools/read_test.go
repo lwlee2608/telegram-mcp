@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/lwlee2608/telegram-mcp/internal/config"
 	"github.com/lwlee2608/telegram-mcp/internal/secret"
+	"github.com/lwlee2608/telegram-mcp/internal/setup"
 	"github.com/lwlee2608/telegram-mcp/internal/store"
 	"github.com/lwlee2608/telegram-mcp/internal/telegram"
 )
@@ -261,6 +263,47 @@ func TestReadWhileUpdatesAreBusyReturnsStored(t *testing.T) {
 	unlock()
 	if got := lines(read(t, call, nil)); got != "Ann: first | Ann: second" {
 		t.Fatalf("after unlock = %q", got)
+	}
+}
+
+func runSetup(t *testing.T, dir, baseURL, code string) error {
+	t.Helper()
+	return setup.Run(context.Background(), setup.Options{ConfigDir: dir, BaseURL: baseURL, Out: io.Discard, Wait: 300 * time.Millisecond, Group: true, Code: code})
+}
+
+func TestReadReturnsGroupMessageSetupConsumed(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, group)
+	api.post(-2, "supergroup", "Ann", "said during setup")
+	api.post(-7, "supergroup", "Ann", "/connect@news_bot 424242")
+
+	if err := runSetup(t, dir, api.srv.URL, "424242"); err != nil {
+		t.Fatal(err)
+	}
+	if api.pending() != 0 {
+		t.Fatal("setup left updates unconfirmed")
+	}
+	if got := lines(read(t, connect(t, dir, api.srv.URL), map[string]any{"chat": "-2"})); got != "Ann: said during setup" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestReadKeepsConnectForNextSetup(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, group)
+	api.post(-7, "supergroup", "Ann", "/connect@news_bot 424242")
+
+	if got := lines(read(t, connect(t, dir, api.srv.URL), nil)); got != "" || api.pending() != 0 {
+		t.Fatalf("got %q, pending %d", got, api.pending())
+	}
+	if err := runSetup(t, dir, api.srv.URL, "424242"); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ := config.Load(dir); !cfg.Allowed(-7) {
+		t.Fatalf("allowed = %+v", cfg.AllowedChats)
+	}
+	if connects, _ := (store.Store{Dir: dir}).Connects(); len(connects) != 0 {
+		t.Fatalf("setup left %d connects", len(connects))
 	}
 }
 

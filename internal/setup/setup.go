@@ -13,10 +13,14 @@ import (
 
 	"github.com/lwlee2608/telegram-mcp/internal/config"
 	"github.com/lwlee2608/telegram-mcp/internal/secret"
+	"github.com/lwlee2608/telegram-mcp/internal/store"
 	"github.com/lwlee2608/telegram-mcp/internal/telegram"
 )
 
-const pollSec = 10
+const (
+	pollSec  = 10
+	lockWait = 30 * time.Second
+)
 
 type Options struct {
 	ConfigDir string
@@ -166,13 +170,27 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 	if code == "" {
 		code = newCode()
 	}
-	// A code given with --code was shown to the user before setup started, so
-	// a /connect with it may already be in the backlog; join events there may not.
-	updates, offset, err := skipBacklog(ctx, client, func(u telegram.Update) bool {
-		return opts.Code != "" && u.MyChatMember == nil && len(Chats([]telegram.Update{u}, bot.Username, code)) > 0
-	})
+	st := store.Store{Dir: opts.ConfigDir}
+	lockCtx, cancel := context.WithTimeout(ctx, lockWait)
+	unlock, err := st.LockPoll(lockCtx)
+	cancel()
 	if err != nil {
 		return nil, err
+	}
+	defer unlock()
+
+	offset, err := st.Pull(ctx, client, cfg.Allowed)
+	if err != nil {
+		return nil, err
+	}
+	// A code given with --code was shown to the user before setup started, so
+	// a /connect with it may already be stored (by a read or this backlog);
+	// join events there may not count.
+	var updates []telegram.Update
+	if opts.Code != "" {
+		if updates, err = st.Connects(); err != nil {
+			return nil, err
+		}
 	}
 	found := Chats(updates, bot.Username, code)
 
@@ -204,14 +222,20 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		if len(batch) == 0 {
 			continue
 		}
+		if err := st.Add(batch, cfg.Allowed); err != nil {
+			return nil, err
+		}
 		updates = append(updates, batch...)
 		offset = batch[len(batch)-1].UpdateID + 1
 		found = Chats(updates, bot.Username, code)
 	}
 	if len(found) == 0 {
-		return nil, nil
+		return nil, st.ClearConnects()
 	}
 	_, _ = client.GetUpdates(ctx, offset, 0)
+	if err := st.ClearConnects(); err != nil {
+		return nil, err
+	}
 
 	added := cfg.Add(found...)
 	for _, chat := range found {
@@ -231,23 +255,6 @@ func newCode() string {
 		panic(err)
 	}
 	return fmt.Sprintf("%06d", n.Int64())
-}
-
-func skipBacklog(ctx context.Context, client *telegram.Client, keep func(telegram.Update) bool) ([]telegram.Update, int64, error) {
-	var kept []telegram.Update
-	var offset int64
-	for {
-		batch, err := client.GetUpdates(ctx, offset, 0)
-		if err != nil || len(batch) == 0 {
-			return kept, offset, err
-		}
-		for _, u := range batch {
-			if keep(u) {
-				kept = append(kept, u)
-			}
-		}
-		offset = batch[len(batch)-1].UpdateID + 1
-	}
 }
 
 func joined(chat telegram.Chat, status string) bool {
