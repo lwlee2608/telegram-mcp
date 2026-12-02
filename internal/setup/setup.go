@@ -63,6 +63,9 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 	added, err := findChats(ctx, client, bot, &cfg, opts)
+	if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && apiErr.Code == 409 {
+		return fmt.Errorf("another program is reading @%s's updates (Telegram allows only one), so setup cannot see the bot join; stop that program during setup, or create a separate bot for telegram-mcp", bot.Username)
+	}
 	if err != nil {
 		return err
 	}

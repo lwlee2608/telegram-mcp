@@ -70,6 +70,16 @@ type response[T any] struct {
 	ErrorCode   int    `json:"error_code"`
 }
 
+type APIError struct {
+	Method      string
+	Code        int
+	Description string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("telegram %s: %d %s", e.Method, e.Code, e.Description)
+}
+
 func (c *Client) SendMessage(ctx context.Context, chat, text string) (Message, error) {
 	var msg Message
 	err := c.call(ctx, "sendMessage", map[string]string{"chat_id": chat, "text": text}, &msg)
@@ -117,7 +127,7 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 		return fmt.Errorf("telegram %s: unexpected response (HTTP %d)", method, resp.StatusCode)
 	}
 	if !out.OK {
-		return fmt.Errorf("telegram %s: %d %s", method, out.ErrorCode, out.Description)
+		return &APIError{Method: method, Code: out.ErrorCode, Description: out.Description}
 	}
 	return json.Unmarshal(out.Result, result)
 }

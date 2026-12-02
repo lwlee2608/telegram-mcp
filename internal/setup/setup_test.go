@@ -72,13 +72,14 @@ func TestChats(t *testing.T) {
 }
 
 type fakeAPI struct {
-	mu      sync.Mutex
-	queue   []telegram.Update
-	onWait  []telegram.Update
-	tokens  []string
-	nextID  int64
-	srv     *httptest.Server
-	waitHit bool
+	mu       sync.Mutex
+	queue    []telegram.Update
+	onWait   []telegram.Update
+	tokens   []string
+	nextID   int64
+	srv      *httptest.Server
+	waitHit  bool
+	conflict bool
 }
 
 func newFakeAPI(t *testing.T, queue, onWait []telegram.Update) *fakeAPI {
@@ -117,6 +118,10 @@ func (f *fakeAPI) handle(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f.queue = kept
+	if f.conflict && p.Timeout > 0 {
+		_, _ = w.Write([]byte(`{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request"}`))
+		return
+	}
 	if len(f.queue) == 0 && p.Timeout > 0 {
 		f.waitHit = true
 		for _, u := range f.onWait {
@@ -232,6 +237,17 @@ func TestRunGroup(t *testing.T) {
 	}
 	if a := r.allowed(); len(a) != 1 || a[0].ID != -7 {
 		t.Fatalf("allowed = %+v", a)
+	}
+}
+
+func TestRunOtherPollerConflict(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	api.conflict = true
+	r := newRun(t, api, token)
+
+	err := Run(context.Background(), r.opts)
+	if err == nil || !strings.Contains(err.Error(), "another program is reading @news_bot's updates") {
+		t.Fatalf("err = %v", err)
 	}
 }
 
