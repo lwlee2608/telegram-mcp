@@ -139,6 +139,9 @@ func findChannels(ctx context.Context, client *telegram.Client, bot telegram.Use
 		offset = batch[len(batch)-1].UpdateID + 1
 		added = cfg.Add(Channels(updates)...)
 	}
+	if len(added) > 0 {
+		_, _ = client.GetUpdates(ctx, offset, 0)
+	}
 	return added, nil
 }
 

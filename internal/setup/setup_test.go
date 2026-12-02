@@ -130,6 +130,12 @@ func (f *fakeAPI) waited() bool {
 	return f.waitHit
 }
 
+func (f *fakeAPI) pending() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.queue)
+}
+
 func (f *fakeAPI) calls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -199,6 +205,9 @@ func TestRunWaitsForBotToBeAdded(t *testing.T) {
 	}
 	if a := r.allowed(); len(a) != 1 || a[0].ID != -1001 {
 		t.Fatalf("allowed = %+v", a)
+	}
+	if n := api.pending(); n != 0 {
+		t.Fatalf("%d updates left unconfirmed", n)
 	}
 }
 
