@@ -63,3 +63,22 @@ func TestSendMessageRedactsToken(t *testing.T) {
 		}
 	}
 }
+
+func TestSendMessageRefusesRedirect(t *testing.T) {
+	var referer string
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		referer = r.Referer()
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1,"chat":{"id":1}}}`))
+	}))
+	defer target.Close()
+	srv := httptest.NewServer(http.RedirectHandler(target.URL, http.StatusTemporaryRedirect))
+	defer srv.Close()
+
+	_, err := NewClient(testToken, srv.URL).SendMessage(context.Background(), "@news", "hi")
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(referer, "SECRET") || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("token leaked: referer=%q err=%v", referer, err)
+	}
+}

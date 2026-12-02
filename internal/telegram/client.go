@@ -24,7 +24,11 @@ func NewClient(token, baseURL string) *Client {
 	return &Client{
 		token:   token,
 		baseURL: strings.TrimRight(baseURL, "/"),
-		http:    &http.Client{Timeout: 15 * time.Second},
+		http: &http.Client{
+			Timeout: 15 * time.Second,
+			// A redirect would send the token-bearing URL in the Referer header.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 }
 
