@@ -314,3 +314,21 @@ func TestRunIgnoresPostsDuringWait(t *testing.T) {
 		t.Fatalf("allowed = %+v", a)
 	}
 }
+
+func TestRunReaddedAllowedChannelEndsWait(t *testing.T) {
+	api := newFakeAPI(t, nil, []telegram.Update{member(-1001, "administrator")})
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -1001, Title: "T"}}})
+
+	start := time.Now()
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("waited %s for an already allowed channel", time.Since(start))
+	}
+	if !strings.Contains(r.out.String(), "already allowed") {
+		t.Fatalf("output: %s", r.out.String())
+	}
+}

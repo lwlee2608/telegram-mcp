@@ -124,8 +124,8 @@ func findChannels(ctx context.Context, client *telegram.Client, bot telegram.Use
 	waitCtx, cancel := context.WithTimeout(ctx, opts.Wait)
 	defer cancel()
 	var updates []telegram.Update
-	var added []config.Chat
-	for len(added) == 0 {
+	var found []config.Chat
+	for len(found) == 0 {
 		batch, err := client.GetUpdates(waitCtx, offset, pollSec)
 		if waitCtx.Err() != nil {
 			break
@@ -138,10 +138,16 @@ func findChannels(ctx context.Context, client *telegram.Client, bot telegram.Use
 		}
 		updates = append(updates, batch...)
 		offset = batch[len(batch)-1].UpdateID + 1
-		added = cfg.Add(Channels(updates)...)
+		found = Channels(updates)
 	}
-	if len(added) > 0 {
-		_, _ = client.GetUpdates(ctx, offset, 0)
+	if len(found) == 0 {
+		return nil, nil
+	}
+	_, _ = client.GetUpdates(ctx, offset, 0)
+
+	added := cfg.Add(found...)
+	if len(added) < len(found) {
+		fmt.Fprintln(opts.Out, "✓ Channel already allowed")
 	}
 	return added, nil
 }
