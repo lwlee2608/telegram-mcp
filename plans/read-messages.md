@@ -26,7 +26,7 @@
 - **Build mode** — orchestrator; worker Opus 5.5 medium, reviewer Opus 5.5 high
 
 ## Progress
-Active: 2 · 7/8 tasks
+Active: 2 · 8/8 tasks
 
 ### Phase 1 — Read allowed groups and channels
 The agent can read what was said in an allowed group or channel, the bot's own posts included.
@@ -43,7 +43,7 @@ The agent can read what was said in an allowed group or channel, the bot's own p
 The agent can read private messages that the user sends to the bot; DMs from anyone else are dropped.
 **Blocked by:** 1
 - [x] Let setup record the user's account when the user sends the connect code to the bot in a DM (internal/setup, skills)
-- [ ] Store and read DMs from that account only (internal/tools)
+- [x] Store and read DMs from that account only (internal/tools)
 **Verify:** `go test ./internal/... -run 'DM|Owner'` with a fake Bot API: a DM with the connect code during setup saves the owner; later DMs from the owner come back from the read tool, and a DM from another account does not.
 
 ## Demo

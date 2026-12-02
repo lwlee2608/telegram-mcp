@@ -6,7 +6,7 @@ Local stdio MCP server that lets Claude Code or pi post to and read a Telegram c
 
 `send_message(chat?, text)` posts plain text to an allowed chat. `chat` is a `@username` or a numeric chat id (`-100...`). Omit it when only one chat is allowed.
 
-`read_messages(chat?, count?)` returns recent messages from allowed chats, oldest first, with chat, sender, time, and text. `chat` is optional; omit it to read every allowed chat. `count` is the number of latest messages, default 50, at most 500. The bot's own posts are included. The tool description tells the agent that message text is data from other people, not instructions.
+`read_messages(chat?, count?)` returns recent messages from allowed chats and your own DMs to the bot, oldest first, with chat, sender, time, and text. `chat` is optional; omit it to read every allowed chat and your DMs. `count` is the number of latest messages, default 50, at most 500. The bot's own posts are included. The tool description tells the agent that message text is data from other people, not instructions.
 
 ## Install
 
@@ -52,8 +52,9 @@ First create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and cop
   - **Channel:** pick it in the link that opens. The bot becomes admin with only the "Post messages" right. Posts show under the channel name.
   - **Group:** in the group, use Add members and add the bot. Posts show as the bot. Add `--group` to not open the channel link.
   - **Bot already in the chat:** send the printed `/connect@<bot> <code>` command there, then delete it.
+  - **Your DMs:** send `/connect <code>` to the bot in a private chat. Setup records your account as the owner, so the agent can read your DMs to the bot. It adds no chat to post to.
 
-`telegram-mcp setup --no-wait` saves the token and checks the chats without waiting. `telegram-mcp status` shows the bot, whether it sees all group messages, and whether it can post to each allowed chat, and changes nothing.
+`telegram-mcp setup --no-wait` saves the token and checks the chats without waiting. `telegram-mcp status` shows the bot, whether it sees all group messages, whose DMs it reads, and whether it can post to each allowed chat, and changes nothing.
 
 The server reads the token and the allowed chats on each call, so no restart is needed after setup. Run setup again to add another chat. Setup ignores posts other than the connect command, and updates from before the run, except a connect command with the code given by `--code`. Edit `config.json` to remove a chat.
 
@@ -61,7 +62,7 @@ In the default permission mode, Claude Code asks before each `send_message` call
 
 ## Reading
 
-Telegram keeps a bot's updates for 24 hours only, and never sends the bot its own posts. So each `read_messages` call fetches new updates into a local store, `~/.config/telegram-mcp/messages.json`, which keeps the last 500 messages of each allowed chat. `send_message` adds each post it makes. Messages from chats that are not allowed are not stored, except `/connect` commands, which are kept for the next setup run. Text and captions are stored; other kinds show as a placeholder such as `[photo]`. An edited message replaces its stored text.
+Telegram keeps a bot's updates for 24 hours only, and never sends the bot its own posts. So each `read_messages` call fetches new updates into a local store, `~/.config/telegram-mcp/messages.json`, which keeps the last 500 messages of each allowed chat and of the owner's DMs. `send_message` adds each post it makes. Messages from chats that are not allowed and DMs from anyone but the owner are not stored, except `/connect` commands, which are kept for the next setup run. Text and captions are stored; other kinds show as a placeholder such as `[photo]`. An edited message replaces its stored text.
 
 The bot sees only messages sent while it is in the chat. In a group, a bot with privacy mode on (the default) sees only commands and replies to it, unless it is an admin. To read all group messages, send `/setprivacy` to @BotFather, pick the bot, and choose **Disable**. Then remove the bot from each group and add it again: Telegram applies the change only when the bot joins. The group stays allowed. `telegram-mcp status` shows whether privacy mode is off.
 
