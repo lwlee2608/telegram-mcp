@@ -30,7 +30,7 @@ func runSetup(args []string) {
 	group := flags.Bool("group", false, "do not open or print the channel link, for adding a group")
 	code := flags.String("code", "", "connect code (digits) for a chat the bot is already in; random when empty")
 	_ = flags.Parse(args)
-	if !validCode(*code) {
+	if *code != "" && !telegram.ValidCode(*code) {
 		fmt.Fprintln(os.Stderr, "✗ --code must be 4 to 10 digits")
 		os.Exit(2)
 	}
@@ -44,21 +44,6 @@ func runSetup(args []string) {
 		return
 	}
 	fmt.Println("Done. Restart Claude Code, then run /mcp to check.")
-}
-
-func validCode(code string) bool {
-	if code == "" {
-		return true
-	}
-	if len(code) < 4 || len(code) > 10 {
-		return false
-	}
-	for _, r := range code {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 func runStatus() {

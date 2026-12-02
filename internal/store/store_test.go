@@ -18,6 +18,49 @@ func msg(chat, id int64, text string) telegram.Update {
 	return telegram.Update{Message: &telegram.Message{MessageID: id, Date: id, Chat: telegram.Chat{ID: chat, Type: "supergroup"}, Text: text}}
 }
 
+func privateMsg(from, id int64, text string) telegram.Update {
+	u := msg(from, id, text)
+	u.Message.Chat = telegram.Chat{ID: from, Type: "private", Title: "chat title"}
+	u.Message.From = &telegram.User{ID: from, FirstName: "U"}
+	u.Message.Caption = "extra"
+	return u
+}
+
+func TestStoreDMConnectsLimited(t *testing.T) {
+	s := Store{Dir: t.TempDir(), Bot: "news_bot"}
+	batch := []telegram.Update{msg(-1, 1, "/connect 424242"), privateMsg(7, 1, "/connect abcd"), privateMsg(7, 2, "/connect 12"), privateMsg(7, 3, "/connect 1111"), privateMsg(7, 4, "/connect 2222")}
+	for i := int64(100); i < 130; i++ {
+		batch = append(batch, privateMsg(i, 1, "/connect 9999"))
+	}
+	if err := s.Add(batch, func(int64) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	connects, _ := s.Connects()
+	if len(connects) != 1+keepDMs || connects[0].Message.Chat.ID != -1 {
+		t.Fatalf("connects = %d, first %+v", len(connects), connects[0].Message)
+	}
+
+	if err := s.Add([]telegram.Update{privateMsg(7, 3, "/connect 1111"), privateMsg(7, 4, "/connect 2222")}, func(int64) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	connects, _ = s.Connects()
+	var mine []string
+	for _, u := range connects[1:] {
+		if u.Message.From.ID == 7 {
+			mine = append(mine, u.Message.Text)
+		}
+	}
+	if fmt.Sprint(mine) != "[/connect 2222]" {
+		t.Fatalf("kept from one sender = %v", mine)
+	}
+	data, _ := os.ReadFile(filepath.Join(s.Dir, "messages.json"))
+	for _, leak := range []string{"chat title", "extra"} {
+		if strings.Contains(string(data), leak) {
+			t.Fatalf("kept %q: %s", leak, data)
+		}
+	}
+}
+
 func texts(t *testing.T, s Store, chats ...int64) []string {
 	t.Helper()
 	msgs, err := s.Messages(chats, 1000)
@@ -66,8 +109,7 @@ func TestStoreDedupesAndAppliesEdits(t *testing.T) {
 
 func TestStoreSkipsChatsNotAllowedButKeepsConnectsIncludingDM(t *testing.T) {
 	s := Store{Dir: t.TempDir(), Bot: "news_bot"}
-	dm, other := msg(5, 3, "/connect 424242"), msg(6, 4, "hi bot")
-	dm.Message.Chat.Type, other.Message.Chat.Type = "private", "private"
+	dm, other := privateMsg(5, 3, "/connect 424242"), privateMsg(6, 4, "hi bot")
 	err := s.Add([]telegram.Update{msg(-1, 1, "secret"), msg(-1, 2, "/connect@NEWS_bot 424242"), msg(-3, 1, "/connect@other_bot 424242"), msg(-3, 2, "/connect 424242 now"), dm, other, msg(-2, 1, "ok")}, func(id int64) bool { return id == -2 })
 	if err != nil {
 		t.Fatal(err)
