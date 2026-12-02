@@ -28,7 +28,7 @@ Setup:
 
 Restart Claude Code, then run `/mcp` to check. Run `telegram-mcp setup` again to add another channel.
 
-Setup allows every channel where the bot is admin. Anyone who knows the bot's username can add it to their own channel, so check the "Allowed chat added" lines. To remove a chat, edit `config.json`.
+Setup allows only a channel the bot is made admin of while setup waits; updates from before the run and channel posts are ignored. If the bot is already in the channel, remove it there first, then add it again with the link. Check the "Allowed chat added" lines, and edit `config.json` to remove a chat.
 
 In the default permission mode, Claude Code asks before each `send_message` call. Do not add it to `permissions.allow`. Auto or bypass modes may skip the prompt.
 
