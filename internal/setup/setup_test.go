@@ -105,6 +105,7 @@ type fakeAPI struct {
 	migrated map[int64]int64
 	bad      map[int64]string
 	methods  []string
+	readAll  bool
 }
 
 func newFakeAPI(t *testing.T, queue, onWait []telegram.Update) *fakeAPI {
@@ -143,7 +144,7 @@ func (f *fakeAPI) handle(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":2,"username":"old_bot"}}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"ok":true,"result":{"id":1,"username":"news_bot"}}`))
+		fmt.Fprintf(w, `{"ok":true,"result":{"id":1,"username":"news_bot","can_read_all_group_messages":%t}}`, f.readAll)
 		return
 	case "getChat":
 		typ, ok := f.types[p.ChatID]
@@ -606,7 +607,7 @@ func TestStatus(t *testing.T) {
 	if err := Status(context.Background(), opts); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Bot: @news_bot (token in system keyring)", "Can post: -1 (G)", "Cannot post: -2 (Gone)", "Ready."} {
+	for _, want := range []string{"Bot: @news_bot (token in system keyring)", "privacy mode on", "/setprivacy", "Can post: -1 (G)", "Cannot post: -2 (Gone)", "Ready."} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %q in:\n%s", want, out.String())
 		}
@@ -616,6 +617,14 @@ func TestStatus(t *testing.T) {
 	}
 	if api.called("getUpdates") {
 		t.Fatal("status read updates")
+	}
+
+	api.mu.Lock()
+	api.readAll = true
+	api.mu.Unlock()
+	out.Reset()
+	if err := Status(context.Background(), opts); err != nil || !strings.Contains(out.String(), "Sees all group messages") {
+		t.Fatalf("err = %v, out:\n%s", err, out.String())
 	}
 }
 

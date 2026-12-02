@@ -95,6 +95,11 @@ func Status(ctx context.Context, opts StatusOptions) error {
 		return err
 	}
 	fmt.Fprintf(opts.Out, "✓ Bot: @%s (token in %s)\n", bot.Username, store.Source())
+	if bot.CanReadAllGroupMessages {
+		fmt.Fprintln(opts.Out, "✓ Sees all group messages (privacy mode off)")
+	} else {
+		fmt.Fprintln(opts.Out, "! Sees only commands and replies in groups where it is not an admin (privacy mode on); to read them all, send /setprivacy to @BotFather, choose Disable, then remove the bot from each group and add it again")
+	}
 
 	cfg, err := config.Load(opts.ConfigDir)
 	if err != nil {
