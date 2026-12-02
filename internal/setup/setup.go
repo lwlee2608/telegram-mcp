@@ -222,12 +222,15 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		if len(batch) == 0 {
 			continue
 		}
-		if err := st.Add(batch, cfg.Allowed); err != nil {
+		updates = append(updates, batch...)
+		found = Chats(updates, bot.Username, code)
+		allowed := func(id int64) bool {
+			return cfg.Allowed(id) || slices.ContainsFunc(found, func(c config.Chat) bool { return c.ID == id })
+		}
+		if err := st.Add(batch, allowed); err != nil {
 			return nil, err
 		}
-		updates = append(updates, batch...)
 		offset = batch[len(batch)-1].UpdateID + 1
-		found = Chats(updates, bot.Username, code)
 	}
 	if len(found) == 0 {
 		return nil, st.ClearConnects()

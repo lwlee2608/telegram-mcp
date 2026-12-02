@@ -317,6 +317,21 @@ func TestRunStoresGroupMessagesDuringWait(t *testing.T) {
 	}
 }
 
+func TestRunStoresMessageArrivingWithTheJoin(t *testing.T) {
+	api := newFakeAPI(t, nil, []telegram.Update{memberIn(-6, "supergroup", "member"), post(-6, "supergroup", "hello bot")})
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Group = true
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := store.Store{Dir: r.opts.ConfigDir}.Messages([]int64{-6}, 10)
+	if err != nil || len(msgs) != 1 || msgs[0].Text != "hello bot" {
+		t.Fatalf("stored = %+v, %v", msgs, err)
+	}
+}
+
 func TestRunGroupDoesNotOpenChannelLink(t *testing.T) {
 	api := newFakeAPI(t, nil, []telegram.Update{memberIn(-5, "supergroup", "member")})
 	r := newRun(t, api, token)

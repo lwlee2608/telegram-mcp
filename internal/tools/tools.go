@@ -100,7 +100,7 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 			count = defaultCount
 		}
 
-		out := ReadMessagesOutput{Messages: []ReadMessage{}, Note: fetch(ctx, st, telegram.NewClient(token, baseURL), cfg.Allowed)}
+		out := ReadMessagesOutput{Messages: []ReadMessage{}, Note: fetch(ctx, st, telegram.NewClient(token, baseURL), configDir)}
 		ids := make([]int64, len(chats))
 		names := map[int64]string{}
 		for i, c := range chats {
@@ -131,13 +131,16 @@ func load(configDir string) (string, config.Config, error) {
 	return token, cfg, err
 }
 
-func fetch(ctx context.Context, st store.Store, client *telegram.Client, allowed func(int64) bool) (note string) {
+func fetch(ctx context.Context, st store.Store, client *telegram.Client, configDir string) (note string) {
 	lockCtx, cancel := context.WithTimeout(ctx, pollLockWait)
 	defer cancel()
 	unlock, err := st.LockPoll(lockCtx)
 	if err == nil {
 		defer unlock()
-		_, err = st.Pull(ctx, client, allowed)
+		var cfg config.Config
+		if cfg, err = config.Load(configDir); err == nil {
+			_, err = st.Pull(ctx, client, cfg.Allowed)
+		}
 	}
 	if apiErr, ok := errors.AsType[*telegram.APIError](err); errors.Is(err, store.ErrBusy) || ok && apiErr.Code == 409 {
 		return "New messages could not be fetched: setup or another program is reading the bot's updates. These are the stored messages."
