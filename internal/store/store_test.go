@@ -26,6 +26,19 @@ func privateMsg(from, id int64, text string) telegram.Update {
 	return u
 }
 
+func TestStoreDMConnectsSkipDamagedEntries(t *testing.T) {
+	s := Store{Dir: t.TempDir(), Bot: "news_bot"}
+	if err := os.WriteFile(filepath.Join(s.Dir, "messages.json"), []byte(`{"chats":{},"dm_connects":[{"update_id":1},{"update_id":2,"message":{"message_id":1,"chat":{"id":5,"type":"private"},"text":"/connect 1111"}}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add([]telegram.Update{privateMsg(7, 1, "/connect 2222")}, allowAll); err != nil {
+		t.Fatal(err)
+	}
+	if connects, _ := s.Connects(); len(connects) != 1 || connects[0].Message.From.ID != 7 {
+		t.Fatalf("connects = %+v", connects)
+	}
+}
+
 func TestStoreDMConnectsLimited(t *testing.T) {
 	s := Store{Dir: t.TempDir(), Bot: "news_bot"}
 	batch := []telegram.Update{msg(-1, 1, "/connect 424242"), privateMsg(7, 1, "/connect abcd"), privateMsg(7, 2, "/connect 12"), privateMsg(7, 3, "/connect 1111"), privateMsg(7, 4, "/connect 2222")}

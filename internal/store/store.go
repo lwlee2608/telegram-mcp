@@ -109,7 +109,9 @@ func (s Store) Add(updates []telegram.Update, allowed func(int64) bool) error {
 // needs, one per sender, apart from group and channel connects.
 func (d *data) addDMConnect(updateID int64, m *telegram.Message, code string) {
 	from := telegram.User{ID: m.From.ID, Username: m.From.Username, FirstName: m.From.FirstName, LastName: m.From.LastName}
-	d.DMConnects = slices.DeleteFunc(d.DMConnects, func(u telegram.Update) bool { return u.Message.From.ID == from.ID })
+	d.DMConnects = slices.DeleteFunc(d.DMConnects, func(u telegram.Update) bool {
+		return u.Message == nil || u.Message.From == nil || u.Message.From.ID == from.ID
+	})
 	d.DMConnects = last(append(d.DMConnects, telegram.Update{UpdateID: updateID, Message: &telegram.Message{
 		MessageID: m.MessageID, Chat: telegram.Chat{ID: m.Chat.ID, Type: m.Chat.Type}, From: &from, Text: "/connect " + code,
 	}}), keepDMs)
