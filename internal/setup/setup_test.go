@@ -562,6 +562,7 @@ func TestRunOwnerDM(t *testing.T) {
 	r := newRun(t, api, token)
 	r.opts.Wait = 5 * time.Second
 	r.opts.Code = "424242"
+	r.opts.Owner = true
 
 	start := time.Now()
 	if err := Run(context.Background(), r.opts); err != nil {
@@ -574,7 +575,10 @@ func TestRunOwnerDM(t *testing.T) {
 	if cfg.Owner == nil || cfg.Owner.ID != 42 || cfg.Owner.String() != "@jason (Jason)" || len(cfg.AllowedChats) != 0 {
 		t.Fatalf("config = %+v", cfg)
 	}
-	for _, want := range []string{"/connect 424242", "Owner recorded: @jason (Jason)", "No allowed chats yet"} {
+	if len(r.opened) != 0 || strings.Contains(r.out.String(), "startchannel") {
+		t.Fatalf("owner run offered a chat link:\n%s", r.out.String())
+	}
+	for _, want := range []string{"/connect 424242", "Owner recorded: @jason (Jason)"} {
 		if !strings.Contains(r.out.String(), want) {
 			t.Fatalf("missing %q in:\n%s", want, r.out.String())
 		}
@@ -594,17 +598,32 @@ func TestRunOwnerDM(t *testing.T) {
 	}
 }
 
-func TestRunOwnerDMFoundInBacklogWithChat(t *testing.T) {
-	api := newFakeAPI(t, []telegram.Update{dm(42, "Jason", "/connect 424242"), post(-7, "group", "/connect@news_bot 424242")}, nil)
-	api.members[-7] = telegram.ChatMember{Status: "member"}
+func TestRunWithoutOwnerFlagIgnoresDMs(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{dm(42, "Jason", "/connect 424242")}, []telegram.Update{memberIn(-6, "supergroup", "member")})
 	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
 	r.opts.Code = "424242"
 
 	if err := Run(context.Background(), r.opts); err != nil {
 		t.Fatal(err)
 	}
 	cfg, _ := config.Load(r.opts.ConfigDir)
-	if cfg.Owner == nil || cfg.Owner.ID != 42 || len(cfg.AllowedChats) != 1 || cfg.AllowedChats[0].ID != -7 {
+	if cfg.Owner != nil || len(cfg.AllowedChats) != 1 || cfg.AllowedChats[0].ID != -6 {
+		t.Fatalf("config = %+v", cfg)
+	}
+}
+
+func TestRunOwnerIgnoresChats(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{post(-7, "group", "/connect@news_bot 424242")}, []telegram.Update{memberIn(-6, "supergroup", "member")})
+	r := newRun(t, api, token)
+	r.opts.Code = "424242"
+	r.opts.Owner = true
+
+	err := Run(context.Background(), r.opts)
+	if err == nil || !strings.Contains(err.Error(), "no DM with the code arrived") {
+		t.Fatalf("err = %v", err)
+	}
+	if cfg, _ := config.Load(r.opts.ConfigDir); cfg.Owner != nil || len(cfg.AllowedChats) != 0 {
 		t.Fatalf("config = %+v", cfg)
 	}
 }

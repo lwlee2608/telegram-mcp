@@ -274,6 +274,11 @@ func runSetup(t *testing.T, dir, baseURL, code string) error {
 	return setup.Run(context.Background(), setup.Options{ConfigDir: dir, BaseURL: baseURL, Out: io.Discard, Wait: 300 * time.Millisecond, Group: true, Code: code})
 }
 
+func runOwnerSetup(t *testing.T, dir, baseURL, code string) error {
+	t.Helper()
+	return setup.Run(context.Background(), setup.Options{ConfigDir: dir, BaseURL: baseURL, Out: io.Discard, Wait: 300 * time.Millisecond, Owner: true, Code: code})
+}
+
 func TestReadReturnsGroupMessageSetupConsumed(t *testing.T) {
 	api := newFakeBot(t)
 	dir := setupDir(t, group)
@@ -373,7 +378,7 @@ func TestReadOwnerDMs(t *testing.T) {
 	api := newFakeBot(t)
 	dir := setupDir(t, group)
 	api.post(42, "private", "Jason", "/connect 424242")
-	if err := runSetup(t, dir, api.srv.URL, "424242"); err != nil {
+	if err := runOwnerSetup(t, dir, api.srv.URL, "424242"); err != nil {
 		t.Fatal(err)
 	}
 	checkOwnerDMs(t, api, dir)
@@ -388,7 +393,7 @@ func TestReadOwnerDMConnectConsumedByRead(t *testing.T) {
 	if got := lines(read(t, connect(t, dir, api.srv.URL), nil)); got != "" || api.pending() != 0 {
 		t.Fatalf("got %q, pending %d", got, api.pending())
 	}
-	if err := runSetup(t, dir, api.srv.URL, "424242"); err != nil {
+	if err := runOwnerSetup(t, dir, api.srv.URL, "424242"); err != nil {
 		t.Fatal(err)
 	}
 	checkOwnerDMs(t, api, dir)

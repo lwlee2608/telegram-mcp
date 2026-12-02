@@ -32,6 +32,7 @@ type Options struct {
 	Wait      time.Duration
 	NoWait    bool
 	Group     bool
+	Owner     bool
 	Code      string
 }
 
@@ -81,10 +82,8 @@ func Run(ctx context.Context, opts Options) error {
 		}
 	}
 
-	ownerAdded := false
 	if !opts.NoWait {
-		added, owner, err := findChats(ctx, client, bot, &cfg, opts)
-		ownerAdded = owner
+		added, err := findChats(ctx, client, bot, &cfg, opts)
 		if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && apiErr.Code == 409 {
 			return fmt.Errorf("another program is reading @%s's updates (Telegram allows only one), so setup cannot see the bot join; stop that program during setup, or create a separate bot for telegram-mcp (Telegram: %s)", bot.Username, apiErr.Description)
 		}
@@ -94,10 +93,13 @@ func Run(ctx context.Context, opts Options) error {
 		for _, chat := range added {
 			fmt.Fprintf(opts.Out, "✓ Allowed chat added: %s\n", chat)
 		}
+		if opts.Owner {
+			return nil
+		}
 	}
 
 	if len(cfg.AllowedChats) == 0 {
-		if opts.NoWait || ownerAdded {
+		if opts.NoWait {
 			fmt.Fprintln(opts.Out, "! No allowed chats yet")
 			return nil
 		}
@@ -164,7 +166,7 @@ func prune(ctx context.Context, client *telegram.Client, bot telegram.User, cfg 
 	return changed
 }
 
-func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, opts Options) ([]config.Chat, bool, error) {
+func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, opts Options) ([]config.Chat, error) {
 	code := opts.Code
 	if code == "" {
 		code = newCode()
@@ -174,17 +176,17 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 	unlock, err := st.LockPoll(lockCtx)
 	cancel()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	defer unlock()
 	if *cfg, err = config.Load(opts.ConfigDir); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	readable := cfg.Readable()
 
 	offset, err := st.Pull(ctx, client, readable.Allowed)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	// A code given with --code was shown to the user before setup started, so
 	// a /connect with it may already be stored (by a read or this backlog);
@@ -192,12 +194,24 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 	var updates []telegram.Update
 	if opts.Code != "" {
 		if updates, err = st.Connects(); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 	}
-	found, owner := Chats(updates, bot.Username, code), Owner(updates, bot.Username, code)
+	var found []config.Chat
+	var owner *config.Chat
+	match := func() bool {
+		if opts.Owner {
+			owner = Owner(updates, bot.Username, code)
+			return owner != nil
+		}
+		found = Chats(updates, bot.Username, code)
+		return len(found) > 0
+	}
+	done := match()
 
-	if len(found) == 0 && owner == nil {
+	if !done && opts.Owner {
+		fmt.Fprintf(opts.Out, "→ Open a private chat with @%s and send: /connect %s. Waiting up to %s...\n", bot.Username, code, opts.Wait)
+	} else if !done {
 		link := fmt.Sprintf("https://t.me/%s?startchannel&admin=post_messages", bot.Username)
 		if opts.Group {
 			fmt.Fprintf(opts.Out, "→ Add @%s to a group. Waiting up to %s...\n", bot.Username, opts.Wait)
@@ -207,7 +221,6 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		}
 		fmt.Fprintf(opts.Out, "  Group:   in the group, use Add members and search @%s\n", bot.Username)
 		fmt.Fprintf(opts.Out, "  Already in the chat? Send this there: /connect@%s %s\n", bot.Username, code)
-		fmt.Fprintf(opts.Out, "  To let the agent read your DMs to @%s, send it: /connect %s\n", bot.Username, code)
 		if opts.Open != nil && !opts.Group {
 			opts.Open(link)
 		}
@@ -215,33 +228,36 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 
 	waitCtx, cancel := context.WithTimeout(ctx, opts.Wait)
 	defer cancel()
-	for len(found) == 0 && owner == nil {
+	for !done {
 		batch, err := client.GetUpdates(waitCtx, offset, pollSec)
 		if waitCtx.Err() != nil {
 			break
 		}
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		if len(batch) == 0 {
 			continue
 		}
 		updates = append(updates, batch...)
-		found, owner = Chats(updates, bot.Username, code), Owner(updates, bot.Username, code)
+		done = match()
 		allowed := func(id int64) bool {
 			return readable.Allowed(id) || owner != nil && owner.ID == id || slices.ContainsFunc(found, func(c config.Chat) bool { return c.ID == id })
 		}
 		if err := st.Add(batch, allowed); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		offset = batch[len(batch)-1].UpdateID + 1
 	}
-	if len(found) == 0 && owner == nil {
-		return nil, false, st.ClearConnects()
+	if !done {
+		if err := st.ClearConnects(); err != nil || !opts.Owner {
+			return nil, err
+		}
+		return nil, fmt.Errorf("no DM with the code arrived; run setup --owner again, and send /connect <code> to @%s in a private chat during the wait", bot.Username)
 	}
 	_, _ = client.GetUpdates(ctx, offset, 0)
 	if err := st.ClearConnects(); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 
 	added := cfg.Add(found...)
@@ -249,7 +265,7 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		cfg.Owner = owner
 	}
 	if err := config.Save(opts.ConfigDir, *cfg); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if owner != nil {
 		fmt.Fprintf(opts.Out, "✓ Owner recorded: %s; the agent can read this account's DMs to @%s\n", owner, bot.Username)
@@ -262,7 +278,7 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 			fmt.Fprintf(opts.Out, "! Cannot post: %s: %s\n", chat, reason)
 		}
 	}
-	return added, owner != nil, nil
+	return added, nil
 }
 
 func newCode() string {

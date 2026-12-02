@@ -19,18 +19,26 @@ The user cannot see a command's output until the command ends. So get every fact
    - Channel: a Telegram link opens; pick the channel and keep the "Post messages" right. A channel posts under its own name.
    - Group: in the group, use Add members and search @<bot>. A member who is not an admin can do this when the group lets members add members. Posts show as the bot.
    - The bot is already in the chat: send `/connect@<bot> <code>` in that chat, then delete that message. This also works if sent before the wait starts.
-   - To let the agent read the user's own DMs to the bot: open a private chat with @<bot> and send `/connect <code>`. Setup records that account as the owner; DMs from anyone else are never stored. This also works if sent before the wait starts. A DM does not add a chat to post to.
-
    Tell the user to add the bot to a channel or group only after you say the wait has started: setup ignores a join from before it starts. Wait until the user is ready.
 5. Say "Starting the 2-minute wait now", then in the same reply run `<launcher> setup --no-register --code <code>`, and add `--group` for a group: it stops the channel link from opening. Give it at least 3 minutes: set the tool timeout to 180000 ms when the tool has one. `--no-register` is required: the plugin or package already registers the server.
 6. Report the result in one or two lines:
    - "Allowed chat added" or "Chat already allowed": name that chat.
-   - "Owner recorded": the agent can now read that account's DMs to the bot.
    - "Cannot post": tell the user what to fix in Telegram (for example, give the bot the "Post messages" right).
    - No such line, or "no channel or group found": nothing arrived. If the user added the bot before the wait started, the user removes it and adds it again during the next wait, or sends the connect command. Run step 5 again with a new code.
    - "another program is reading": a second program uses the same bot. The user stops it during setup, or creates a separate bot for telegram-mcp.
    - "another telegram-mcp process is reading": another setup run, or a read in another session, holds the updates. Wait until it ends, then run step 5 again with the same code.
 7. No restart is needed: the server reads the token and the allowed chats on each call. Offer to post a test message with `send_message`, or to read the chat with `read_messages`.
+
+## Read the user's DMs to the bot
+
+This is its own setup run, apart from adding a chat. Do steps 1 and 2 first if the token is not saved yet.
+
+1. Make a new connect code as in step 3. Never reuse a code that was posted in a group or channel: its members saw it.
+2. Tell the user, with the real bot username and code: open a private chat with @<bot> and send `/connect <code>`. It works during the 2-minute wait, or before it starts.
+3. Run `<launcher> setup --no-register --owner --code <code>`, with the same tool timeout as step 5.
+4. Report the result:
+   - "Owner recorded": the agent can now read that account's DMs to the bot with `read_messages`.
+   - "no DM with the code arrived": run this section again with a new code.
 
 ## Read all group messages
 

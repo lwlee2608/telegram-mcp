@@ -28,6 +28,7 @@ func runSetup(args []string) {
 	wait := flags.Duration("wait", 2*time.Minute, "how long to wait for the bot to be added to a chat")
 	noWait := flags.Bool("no-wait", false, "save the token and check allowed chats, without waiting for a new chat")
 	group := flags.Bool("group", false, "do not open or print the channel link, for adding a group")
+	owner := flags.Bool("owner", false, "wait only for your DM to the bot with the connect code, and let the agent read your DMs to the bot")
 	code := flags.String("code", "", "connect code (digits) for a chat the bot is already in; random when empty")
 	_ = flags.Parse(args)
 	if *code != "" && !telegram.ValidCode(*code) {
@@ -35,7 +36,7 @@ func runSetup(args []string) {
 		os.Exit(2)
 	}
 
-	if err := doSetup(*noRegister, setup.Options{Wait: *wait, NoWait: *noWait, Group: *group, Code: *code}); err != nil {
+	if err := doSetup(*noRegister, setup.Options{Wait: *wait, NoWait: *noWait, Group: *group, Owner: *owner, Code: *code}); err != nil {
 		fmt.Fprintln(os.Stderr, "✗", err)
 		os.Exit(1)
 	}

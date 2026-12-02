@@ -52,7 +52,8 @@ First create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and cop
   - **Channel:** pick it in the link that opens. The bot becomes admin with only the "Post messages" right. Posts show under the channel name.
   - **Group:** in the group, use Add members and add the bot. Posts show as the bot. Add `--group` to not open the channel link.
   - **Bot already in the chat:** send the printed `/connect@<bot> <code>` command there, then delete it.
-  - **Your DMs:** send `/connect <code>` to the bot in a private chat. Setup records your account as the owner, so the agent can read your DMs to the bot. It adds no chat to post to.
+
+`telegram-mcp setup --owner` lets the agent read your DMs to the bot. It waits only for you to send the printed `/connect <code>` to the bot in a private chat, records your account as the owner, and adds no chat to post to. Use a new code, not one posted in a group.
 
 `telegram-mcp setup --no-wait` saves the token and checks the chats without waiting. `telegram-mcp status` shows the bot, whether it sees all group messages, whose DMs it reads, and whether it can post to each allowed chat, and changes nothing.
 
