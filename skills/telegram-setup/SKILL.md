@@ -1,6 +1,6 @@
 ---
 name: telegram-setup
-description: Set up telegram-mcp or check it - save the Telegram bot token and allow a channel or group to post to. Use when the user asks to set up, configure, check, or fix Telegram posting, to add a channel or group, or when send_message fails with "no bot token", "no allowed chats", "not allowed", or a Telegram error about the chat.
+description: Set up telegram-mcp or check it - save the Telegram bot token, allow a channel or group to post to and read, and let the bot read all group messages. Use when the user asks to set up, configure, check, or fix Telegram posting or reading, to add a channel or group, when read_messages misses group messages, or when send_message or read_messages fails with "no bot token", "no allowed chats", "not allowed", or a Telegram error about the chat.
 ---
 
 # Telegram setup
@@ -12,6 +12,7 @@ The user cannot see a command's output until the command ends. So get every fact
 1. Run `<launcher> status`. It is fast and changes nothing.
    - The user only asked to check: report the result, whatever it is, and stop. Offer setup when it is not "Ready."; run setup only after the user agrees.
    - It says there is no bot token, or the user wants another bot: tell the user to create a bot with @BotFather (`/newbot`) if needed and copy its token to the clipboard. Wait until the user says it is copied.
+   - It says "privacy mode on" and the user wants the agent to read group messages: do "Read all group messages" below. For a group not added yet, do it before step 5, so the bot joins with privacy mode already off.
 2. Run `<launcher> setup --no-register --no-wait`. It saves a new token from the clipboard, prints the bot as "Token valid: @<bot>", and checks each allowed chat. It removes a chat the bot is no longer in and prints "Removed". Report "Bot changed" and "Removed" lines to the user. If the user only wanted a new token, stop here.
 3. Make a connect code: run `od -An -N4 -tu4 /dev/urandom` and use the last 6 digits.
 4. Ask the user whether the chat is a channel or a group, unless the user already said. Then tell the user, with the real bot username and code, that setup waits 2 minutes and accepts any one of these:
@@ -26,4 +27,15 @@ The user cannot see a command's output until the command ends. So get every fact
    - "Cannot post": tell the user what to fix in Telegram (for example, give the bot the "Post messages" right).
    - No such line, or "no channel or group found": nothing arrived. If the user added the bot before the wait started, the user removes it and adds it again during the next wait, or sends the connect command. Run step 5 again with a new code.
    - "another program is reading": a second program uses the same bot. The user stops it during setup, or creates a separate bot for telegram-mcp.
-7. No restart is needed: the server reads the token and the allowed chats on each call. Offer to post a test message with `send_message`.
+   - "another telegram-mcp process is reading": another setup run, or a read in another session, holds the updates. Wait until it ends, then run step 5 again with the same code.
+7. No restart is needed: the server reads the token and the allowed chats on each call. Offer to post a test message with `send_message`, or to read the chat with `read_messages`.
+
+## Read all group messages
+
+A bot with privacy mode on (the default) sees only commands and replies in a group where it is not an admin, so `read_messages` misses the rest. Channel posts are not affected.
+
+1. Tell the user: in @BotFather, send `/setprivacy`, pick @<bot>, and choose "Disable".
+2. Telegram applies this only when the bot joins a group. So for each allowed group, the user removes the bot from the group and adds it again. The group stays allowed; do not run setup while the bot is out of the group, because setup removes a chat the bot left.
+3. Run `<launcher> status` and check it says "Sees all group messages".
+
+The bot sees only messages sent while it is in the chat, never older ones.

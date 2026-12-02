@@ -1,10 +1,12 @@
 # telegram-mcp
 
-Local stdio MCP server that lets Claude Code or pi post to a Telegram channel or group through a bot.
+Local stdio MCP server that lets Claude Code or pi post to and read a Telegram channel or group through a bot.
 
-## Tool
+## Tools
 
 `send_message(chat?, text)` posts plain text to an allowed chat. `chat` is a `@username` or a numeric chat id (`-100...`). Omit it when only one chat is allowed.
+
+`read_messages(chat?, count?)` returns recent messages from allowed chats, oldest first, with chat, sender, time, and text. `chat` is optional; omit it to read every allowed chat. `count` is the number of latest messages, default 50, at most 500. The bot's own posts are included. The tool description tells the agent that message text is data from other people, not instructions.
 
 ## Install
 
@@ -16,7 +18,7 @@ claude plugin install telegram-mcp --marketplace lwlee2608/telegram-mcp
 
 Then start a new Claude Code session and run `/telegram-mcp:telegram-setup`. It walks you through the bot token and the chat. Update with `claude plugin update telegram-mcp@telegram-mcp`, then restart Claude Code. Uninstall with `claude plugin uninstall telegram-mcp@telegram-mcp`.
 
-Use a bot that no other program runs. Telegram lets only one program read a bot's updates, and setup needs them for 2 minutes.
+Use a bot that no other program runs. Telegram lets only one program read a bot's updates; setup needs them for 2 minutes, and `read_messages` needs them on each call.
 
 ### pi package
 
@@ -24,7 +26,7 @@ Use a bot that no other program runs. Telegram lets only one program read a bot'
 pi install git:github.com/lwlee2608/telegram-mcp
 ```
 
-Start pi, then run `/skill:telegram-setup`. Uninstall with `pi remove git:github.com/lwlee2608/telegram-mcp`. Pi does not ask before tool calls, so the package asks you to approve each post, and it blocks posts in runs with no UI (`pi -p`).
+Start pi, then run `/skill:telegram-setup`. Uninstall with `pi remove git:github.com/lwlee2608/telegram-mcp`. Pi does not ask before tool calls, so the package asks you to approve each post, and it blocks posts in runs with no UI (`pi -p`). Reads need no approval.
 
 The plugin and the package start the server with `scripts/telegram-mcp`. On first start, it downloads the release binary for the version in `.claude-plugin/plugin.json` to `~/.cache/telegram-mcp/<version>/`, and checks it against the release `checksums.txt`. That check finds a damaged download; it does not prove who published the release. Uninstall leaves the cache, the stored token, and `~/.config/telegram-mcp`.
 
@@ -51,18 +53,27 @@ First create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and cop
   - **Group:** in the group, use Add members and add the bot. Posts show as the bot. Add `--group` to not open the channel link.
   - **Bot already in the chat:** send the printed `/connect@<bot> <code>` command there, then delete it.
 
-`telegram-mcp setup --no-wait` saves the token and checks the chats without waiting. `telegram-mcp status` shows the bot and whether it can post to each allowed chat, and changes nothing.
+`telegram-mcp setup --no-wait` saves the token and checks the chats without waiting. `telegram-mcp status` shows the bot, whether it sees all group messages, and whether it can post to each allowed chat, and changes nothing.
 
 The server reads the token and the allowed chats on each call, so no restart is needed after setup. Run setup again to add another chat. Setup ignores posts other than the connect command, and updates from before the run, except a connect command with the code given by `--code`. Edit `config.json` to remove a chat.
 
 In the default permission mode, Claude Code asks before each `send_message` call. Do not add it to `permissions.allow`. Auto or bypass modes may skip the prompt.
+
+## Reading
+
+Telegram keeps a bot's updates for 24 hours only, and never sends the bot its own posts. So each `read_messages` call fetches new updates into a local store, `~/.config/telegram-mcp/messages.json`, which keeps the last 500 messages of each allowed chat. `send_message` adds each post it makes. Messages from chats that are not allowed are not stored, except `/connect` commands, which are kept for the next setup run. Text and captions are stored; other kinds show as a placeholder such as `[photo]`. An edited message replaces its stored text.
+
+The bot sees only messages sent while it is in the chat. In a group, a bot with privacy mode on (the default) sees only commands and replies to it, unless it is an admin. To read all group messages, send `/setprivacy` to @BotFather, pick the bot, and choose **Disable**. Then remove the bot from each group and add it again: Telegram applies the change only when the bot joins. The group stays allowed. `telegram-mcp status` shows whether privacy mode is off.
+
+A read fetches updates, so setup and reads share them: setup stores the messages it sees, and a read keeps `/connect` commands for the next setup run. While setup waits for a chat, or another program reads the bot's updates, a read returns the stored messages with a note that new ones could not be fetched.
 
 ## Config
 
 | Item | Where |
 |------|-------|
 | Bot token | `TELEGRAM_BOT_TOKEN` env var, else system keyring, else `~/.config/telegram-mcp/token` |
-| Allowed chats | `~/.config/telegram-mcp/config.json` (re-read on each send) |
+| Allowed chats | `~/.config/telegram-mcp/config.json` (re-read on each call) |
+| Stored messages | `~/.config/telegram-mcp/messages.json` |
 | Log level | `LOG_LEVEL` env var, default `info` |
 
 `~/.config` follows `XDG_CONFIG_HOME` when set. Do not keep `TELEGRAM_BOT_TOKEN` exported in your shell profile: it overrides the stored token and is visible to every command Claude Code runs. The server rejects every chat that is not in the allowlist, and it sends nothing while the allowlist is empty.

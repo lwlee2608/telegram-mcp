@@ -17,6 +17,7 @@ import (
 
 	"github.com/lwlee2608/telegram-mcp/internal/config"
 	"github.com/lwlee2608/telegram-mcp/internal/secret"
+	"github.com/lwlee2608/telegram-mcp/internal/store"
 	"github.com/lwlee2608/telegram-mcp/internal/telegram"
 )
 
@@ -105,6 +106,7 @@ type fakeAPI struct {
 	migrated map[int64]int64
 	bad      map[int64]string
 	methods  []string
+	readAll  bool
 }
 
 func newFakeAPI(t *testing.T, queue, onWait []telegram.Update) *fakeAPI {
@@ -143,7 +145,7 @@ func (f *fakeAPI) handle(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":2,"username":"old_bot"}}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"ok":true,"result":{"id":1,"username":"news_bot"}}`))
+		fmt.Fprintf(w, `{"ok":true,"result":{"id":1,"username":"news_bot","can_read_all_group_messages":%t}}`, f.readAll)
 		return
 	case "getChat":
 		typ, ok := f.types[p.ChatID]
@@ -296,6 +298,69 @@ func TestRunWaitsForBotToBeAdded(t *testing.T) {
 	}
 	if n := api.pending(); n != 0 {
 		t.Fatalf("%d updates left unconfirmed", n)
+	}
+}
+
+func TestRunStoresGroupMessagesDuringWait(t *testing.T) {
+	api := newFakeAPI(t, nil, []telegram.Update{post(-5, "supergroup", "said during the wait"), post(-9, "supergroup", "not allowed"), memberIn(-6, "supergroup", "member")})
+	api.members[-5] = telegram.ChatMember{Status: "member"}
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -5, Title: "G", Type: "supergroup"}}})
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := store.Store{Dir: r.opts.ConfigDir}.Messages([]int64{-5, -9}, 10)
+	if err != nil || len(msgs) != 1 || msgs[0].Text != "said during the wait" {
+		t.Fatalf("stored = %+v, %v", msgs, err)
+	}
+}
+
+func TestRunStoresMessageArrivingWithTheJoin(t *testing.T) {
+	api := newFakeAPI(t, nil, []telegram.Update{memberIn(-6, "supergroup", "member"), post(-6, "supergroup", "hello bot")})
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Group = true
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := store.Store{Dir: r.opts.ConfigDir}.Messages([]int64{-6}, 10)
+	if err != nil || len(msgs) != 1 || msgs[0].Text != "hello bot" {
+		t.Fatalf("stored = %+v, %v", msgs, err)
+	}
+}
+
+func TestRunKeepsChatAddedWhileWaitingForLockAndStoresItsMessages(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{post(-9, "supergroup", "sent to the other run's chat")}, []telegram.Update{memberIn(-6, "supergroup", "member")})
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Group = true
+	st := store.Store{Dir: r.opts.ConfigDir}
+	unlock, err := st.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error)
+	go func() { done <- Run(context.Background(), r.opts) }()
+	time.Sleep(200 * time.Millisecond)
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -9, Title: "Other", Type: "supergroup"}}})
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	var ids []int64
+	for _, c := range r.allowed() {
+		ids = append(ids, c.ID)
+	}
+	if fmt.Sprint(ids) != "[-9 -6]" {
+		t.Fatalf("allowed = %v", ids)
+	}
+	if msgs, _ := st.Messages([]int64{-9}, 10); len(msgs) != 1 {
+		t.Fatalf("stored = %+v", msgs)
 	}
 }
 
@@ -606,7 +671,7 @@ func TestStatus(t *testing.T) {
 	if err := Status(context.Background(), opts); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Bot: @news_bot (token in system keyring)", "Can post: -1 (G)", "Cannot post: -2 (Gone)", "Ready."} {
+	for _, want := range []string{"Bot: @news_bot (token in system keyring)", "privacy mode on", "/setprivacy", "Can post: -1 (G)", "Cannot post: -2 (Gone)", "Ready."} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %q in:\n%s", want, out.String())
 		}
@@ -616,6 +681,14 @@ func TestStatus(t *testing.T) {
 	}
 	if api.called("getUpdates") {
 		t.Fatal("status read updates")
+	}
+
+	api.mu.Lock()
+	api.readAll = true
+	api.mu.Unlock()
+	out.Reset()
+	if err := Status(context.Background(), opts); err != nil || !strings.Contains(out.String(), "Sees all group messages") {
+		t.Fatalf("err = %v, out:\n%s", err, out.String())
 	}
 }
 

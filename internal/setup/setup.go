@@ -13,10 +13,14 @@ import (
 
 	"github.com/lwlee2608/telegram-mcp/internal/config"
 	"github.com/lwlee2608/telegram-mcp/internal/secret"
+	"github.com/lwlee2608/telegram-mcp/internal/store"
 	"github.com/lwlee2608/telegram-mcp/internal/telegram"
 )
 
-const pollSec = 10
+const (
+	pollSec  = 10
+	lockWait = 30 * time.Second
+)
 
 type Options struct {
 	ConfigDir string
@@ -87,9 +91,6 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		for _, chat := range added {
 			fmt.Fprintf(opts.Out, "✓ Allowed chat added: %s\n", chat)
-		}
-		if err := config.Save(opts.ConfigDir, cfg); err != nil {
-			return err
 		}
 	}
 
@@ -166,13 +167,30 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 	if code == "" {
 		code = newCode()
 	}
-	// A code given with --code was shown to the user before setup started, so
-	// a /connect with it may already be in the backlog; join events there may not.
-	updates, offset, err := skipBacklog(ctx, client, func(u telegram.Update) bool {
-		return opts.Code != "" && u.MyChatMember == nil && len(Chats([]telegram.Update{u}, bot.Username, code)) > 0
-	})
+	st := store.Store{Dir: opts.ConfigDir, Bot: bot.Username}
+	lockCtx, cancel := context.WithTimeout(ctx, lockWait)
+	unlock, err := st.LockPoll(lockCtx)
+	cancel()
 	if err != nil {
 		return nil, err
+	}
+	defer unlock()
+	if *cfg, err = config.Load(opts.ConfigDir); err != nil {
+		return nil, err
+	}
+
+	offset, err := st.Pull(ctx, client, cfg.Allowed)
+	if err != nil {
+		return nil, err
+	}
+	// A code given with --code was shown to the user before setup started, so
+	// a /connect with it may already be stored (by a read or this backlog);
+	// join events there may not count.
+	var updates []telegram.Update
+	if opts.Code != "" {
+		if updates, err = st.Connects(); err != nil {
+			return nil, err
+		}
 	}
 	found := Chats(updates, bot.Username, code)
 
@@ -205,15 +223,27 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 			continue
 		}
 		updates = append(updates, batch...)
-		offset = batch[len(batch)-1].UpdateID + 1
 		found = Chats(updates, bot.Username, code)
+		allowed := func(id int64) bool {
+			return cfg.Allowed(id) || slices.ContainsFunc(found, func(c config.Chat) bool { return c.ID == id })
+		}
+		if err := st.Add(batch, allowed); err != nil {
+			return nil, err
+		}
+		offset = batch[len(batch)-1].UpdateID + 1
 	}
 	if len(found) == 0 {
-		return nil, nil
+		return nil, st.ClearConnects()
 	}
 	_, _ = client.GetUpdates(ctx, offset, 0)
+	if err := st.ClearConnects(); err != nil {
+		return nil, err
+	}
 
 	added := cfg.Add(found...)
+	if err := config.Save(opts.ConfigDir, *cfg); err != nil {
+		return nil, err
+	}
 	for _, chat := range found {
 		if !slices.ContainsFunc(added, func(a config.Chat) bool { return a.ID == chat.ID }) {
 			fmt.Fprintf(opts.Out, "✓ Chat already allowed: %s\n", chat)
@@ -233,23 +263,6 @@ func newCode() string {
 	return fmt.Sprintf("%06d", n.Int64())
 }
 
-func skipBacklog(ctx context.Context, client *telegram.Client, keep func(telegram.Update) bool) ([]telegram.Update, int64, error) {
-	var kept []telegram.Update
-	var offset int64
-	for {
-		batch, err := client.GetUpdates(ctx, offset, 0)
-		if err != nil || len(batch) == 0 {
-			return kept, offset, err
-		}
-		for _, u := range batch {
-			if keep(u) {
-				kept = append(kept, u)
-			}
-		}
-		offset = batch[len(batch)-1].UpdateID + 1
-	}
-}
-
 func joined(chat telegram.Chat, status string) bool {
 	switch chat.Type {
 	case "channel":
@@ -261,8 +274,8 @@ func joined(chat telegram.Chat, status string) bool {
 }
 
 func isConnect(text, bot, code string) bool {
-	f := strings.Fields(text)
-	return len(f) == 2 && f[1] == code && (f[0] == "/connect" || strings.EqualFold(f[0], "/connect@"+bot))
+	got, ok := telegram.ConnectCode(text, bot)
+	return ok && got == code
 }
 
 func Chats(updates []telegram.Update, bot, code string) []config.Chat {

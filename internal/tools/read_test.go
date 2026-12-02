@@ -1,0 +1,334 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/zalando/go-keyring"
+
+	"github.com/lwlee2608/telegram-mcp/internal/config"
+	"github.com/lwlee2608/telegram-mcp/internal/secret"
+	"github.com/lwlee2608/telegram-mcp/internal/setup"
+	"github.com/lwlee2608/telegram-mcp/internal/store"
+	"github.com/lwlee2608/telegram-mcp/internal/telegram"
+)
+
+type fakeBot struct {
+	mu       sync.Mutex
+	srv      *httptest.Server
+	queue    []telegram.Update
+	nextID   int64
+	clock    int64
+	batch    int
+	polling  bool
+	conflict bool
+}
+
+func newFakeBot(t *testing.T) *fakeBot {
+	f := &fakeBot{batch: 100, clock: 1_700_000_000}
+	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeBot) tick() int64 {
+	f.clock += 60
+	return f.clock
+}
+
+func (f *fakeBot) post(chat int64, typ, from, text string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextID++
+	m := &telegram.Message{MessageID: f.nextID, Date: f.tick(), Chat: telegram.Chat{ID: chat, Type: typ, Title: "T"}, Text: text}
+	u := telegram.Update{UpdateID: f.nextID}
+	if typ == "channel" {
+		m.SenderChat = &telegram.Chat{ID: chat, Title: from}
+		u.ChannelPost = m
+	} else {
+		m.From = &telegram.User{ID: 100, FirstName: from}
+		u.Message = m
+	}
+	f.queue = append(f.queue, u)
+}
+
+func (f *fakeBot) setConflict(on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.conflict = on
+}
+
+func (f *fakeBot) pending() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.queue)
+}
+
+func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
+	var p struct {
+		Offset  int64
+		Timeout int
+		ChatID  json.RawMessage `json:"chat_id"`
+		Text    string
+	}
+	_ = json.NewDecoder(r.Body).Decode(&p)
+	chat, _ := strconv.ParseInt(strings.Trim(string(p.ChatID), `"`), 10, 64)
+	reply := func(result any) {
+		data, _ := json.Marshal(result)
+		_, _ = w.Write([]byte(`{"ok":true,"result":` + string(data) + `}`))
+	}
+
+	f.mu.Lock()
+	switch filepath.Base(r.URL.Path) {
+	case "getMe":
+		f.mu.Unlock()
+		reply(telegram.User{ID: 1, Username: "news_bot", FirstName: "News Bot"})
+	case "getChat":
+		f.mu.Unlock()
+		reply(telegram.Chat{ID: chat, Type: "supergroup"})
+	case "getChatMember":
+		f.mu.Unlock()
+		reply(telegram.ChatMember{Status: "administrator", CanPostMessages: true})
+	case "sendMessage":
+		f.nextID++
+		m := telegram.Message{MessageID: f.nextID, Date: f.tick(), Chat: telegram.Chat{ID: chat, Type: "supergroup"}, From: &telegram.User{ID: 1, FirstName: "News Bot"}, Text: p.Text}
+		f.mu.Unlock()
+		reply(m)
+	case "getUpdates":
+		if f.polling || f.conflict {
+			f.mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request"}`))
+			return
+		}
+		f.polling = true
+		var kept []telegram.Update
+		for _, u := range f.queue {
+			if u.UpdateID >= p.Offset {
+				kept = append(kept, u)
+			}
+		}
+		f.queue = kept
+		batch := kept[:min(len(kept), f.batch)]
+		f.mu.Unlock()
+		time.Sleep(2 * time.Millisecond)
+		f.mu.Lock()
+		f.polling = false
+		f.mu.Unlock()
+		reply(batch)
+	default:
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func setupDir(t *testing.T, chats ...config.Chat) string {
+	t.Helper()
+	keyring.MockInit()
+	t.Setenv(secret.EnvVar, "")
+	dir := t.TempDir()
+	if _, err := (secret.Store{Dir: dir}).Save(token); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Save(dir, config.Config{AllowedChats: chats}); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func read(t *testing.T, call func(string, map[string]any) *mcp.CallToolResult, args map[string]any) ReadMessagesOutput {
+	t.Helper()
+	res := call("read_messages", args)
+	if res.IsError {
+		t.Fatalf("error: %q", text(res))
+	}
+	var out ReadMessagesOutput
+	data, _ := json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func lines(out ReadMessagesOutput) string {
+	var b []string
+	for _, m := range out.Messages {
+		b = append(b, m.From+": "+m.Text)
+	}
+	return strings.Join(b, " | ")
+}
+
+var (
+	group   = config.Chat{ID: -2, Title: "Team", Type: "supergroup"}
+	channel = config.Chat{ID: -1001, Title: "News", Username: "news", Type: "channel"}
+)
+
+func TestReadMessagesFromAllowedChats(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, group, channel)
+	api.post(-2, "supergroup", "Ann", "hello team")
+	api.post(-9, "supergroup", "Eve", "not allowed")
+	api.post(-1001, "channel", "News", "breaking")
+	call := connect(t, dir, api.srv.URL)
+
+	out := read(t, call, nil)
+	if got := lines(out); got != "Ann: hello team | News: breaking" || out.Note != "" {
+		t.Fatalf("got %q note %q", got, out.Note)
+	}
+	if out.Messages[0].Chat != "-2 (Team)" || out.Messages[1].Chat != "@news (News)" {
+		t.Fatalf("chats = %+v", out.Messages)
+	}
+	if _, err := time.Parse(time.RFC3339, out.Messages[0].Time); err != nil {
+		t.Fatal(err)
+	}
+	if api.pending() != 0 {
+		t.Fatal("updates not confirmed")
+	}
+	if again := read(t, call, nil); lines(again) != lines(out) {
+		t.Fatalf("second read = %q", lines(again))
+	}
+	if got := lines(read(t, call, map[string]any{"chat": "@news"})); got != "News: breaking" {
+		t.Fatalf("one chat = %q", got)
+	}
+	if got := lines(read(t, call, map[string]any{"count": 1})); got != "News: breaking" {
+		t.Fatalf("count 1 = %q", got)
+	}
+	if res := call("read_messages", map[string]any{"chat": "-9"}); !res.IsError {
+		t.Fatal("read a chat that is not allowed")
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "messages.json"))
+	if strings.Contains(string(data), "not allowed") {
+		t.Fatal("stored a message from a chat that is not allowed")
+	}
+}
+
+func TestReadIncludesSentMessages(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, group, channel)
+	api.post(-2, "supergroup", "Ann", "hello team")
+	api.post(-1001, "channel", "News", "breaking")
+	call := connect(t, dir, api.srv.URL)
+
+	unlock, err := store.Store{Dir: dir}.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := call("send_message", map[string]any{"chat": "-2", "text": "hi from the bot"}); res.IsError {
+		t.Fatalf("send: %q", text(res))
+	}
+	unlock()
+
+	want := "Ann: hello team | News: breaking | News Bot: hi from the bot"
+	for range 2 {
+		if got := lines(read(t, call, nil)); got != want {
+			t.Fatalf("got %q", got)
+		}
+	}
+}
+
+func TestReadWhileUpdatesAreBusyReturnsStored(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, group)
+	api.post(-2, "supergroup", "Ann", "first")
+	call := connect(t, dir, api.srv.URL)
+	read(t, call, nil)
+	api.post(-2, "supergroup", "Ann", "second")
+
+	api.setConflict(true)
+	out := read(t, call, nil)
+	if lines(out) != "Ann: first" || !strings.Contains(out.Note, "could not be fetched") {
+		t.Fatalf("got %q note %q", lines(out), out.Note)
+	}
+	api.setConflict(false)
+
+	unlock, err := store.Store{Dir: dir}.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = read(t, call, nil)
+	if lines(out) != "Ann: first" || !strings.Contains(out.Note, "setup or another program") {
+		t.Fatalf("got %q note %q", lines(out), out.Note)
+	}
+	unlock()
+	if got := lines(read(t, call, nil)); got != "Ann: first | Ann: second" {
+		t.Fatalf("after unlock = %q", got)
+	}
+}
+
+func runSetup(t *testing.T, dir, baseURL, code string) error {
+	t.Helper()
+	return setup.Run(context.Background(), setup.Options{ConfigDir: dir, BaseURL: baseURL, Out: io.Discard, Wait: 300 * time.Millisecond, Group: true, Code: code})
+}
+
+func TestReadReturnsGroupMessageSetupConsumed(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, group)
+	api.post(-2, "supergroup", "Ann", "said during setup")
+	api.post(-7, "supergroup", "Ann", "/connect@news_bot 424242")
+
+	if err := runSetup(t, dir, api.srv.URL, "424242"); err != nil {
+		t.Fatal(err)
+	}
+	if api.pending() != 0 {
+		t.Fatal("setup left updates unconfirmed")
+	}
+	if got := lines(read(t, connect(t, dir, api.srv.URL), map[string]any{"chat": "-2"})); got != "Ann: said during setup" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestReadKeepsConnectForNextSetup(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, group)
+	api.post(-7, "supergroup", "Ann", "/connect@news_bot 424242")
+
+	if got := lines(read(t, connect(t, dir, api.srv.URL), nil)); got != "" || api.pending() != 0 {
+		t.Fatalf("got %q, pending %d", got, api.pending())
+	}
+	if err := runSetup(t, dir, api.srv.URL, "424242"); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ := config.Load(dir); !cfg.Allowed(-7) {
+		t.Fatalf("allowed = %+v", cfg.AllowedChats)
+	}
+	if connects, _ := (store.Store{Dir: dir}).Connects(); len(connects) != 0 {
+		t.Fatalf("setup left %d connects", len(connects))
+	}
+}
+
+func TestReadConcurrentReadersNeitherDropNorDuplicate(t *testing.T) {
+	api := newFakeBot(t)
+	api.batch = 2
+	dir := setupDir(t, group)
+	var want []string
+	for i := range 20 {
+		api.post(-2, "supergroup", "Ann", fmt.Sprint(i))
+		want = append(want, "Ann: "+fmt.Sprint(i))
+	}
+
+	var wg sync.WaitGroup
+	for range 2 {
+		call := connect(t, dir, api.srv.URL)
+		wg.Go(func() {
+			res := call("read_messages", nil)
+			if res.IsError || strings.Contains(text(res), "could not be fetched") {
+				t.Errorf("read: %s", text(res))
+			}
+		})
+	}
+	wg.Wait()
+	if got := lines(read(t, connect(t, dir, api.srv.URL), map[string]any{"count": 100})); got != strings.Join(want, " | ") {
+		t.Fatalf("got %q", got)
+	}
+}

@@ -83,6 +83,10 @@ func (c *Config) Remove(id int64) {
 	}
 }
 
+func (c Config) Allowed(id int64) bool {
+	return c.index(id) >= 0
+}
+
 func (c Config) index(id int64) int {
 	for i, chat := range c.AllowedChats {
 		if chat.ID == id {

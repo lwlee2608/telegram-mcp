@@ -26,17 +26,17 @@
 - **Build mode** — orchestrator; worker Opus 5.5 medium, reviewer Opus 5.5 high
 
 ## Progress
-Active: 1 · 0/8 tasks
+Active: 1 · 6/8 tasks
 
 ### Phase 1 — Read allowed groups and channels
 The agent can read what was said in an allowed group or channel, the bot's own posts included.
 **Blocked by:** none
-- [ ] Keep a local store of messages per chat, last 500 each, safe for two processes at once (new store package)
-- [ ] Add the read tool: pull new updates into the store for allowed chats, keep `/connect` commands for setup, note untrusted text in its description (internal/tools)
-- [ ] Add each message that `send_message` posts to the store (internal/tools)
-- [ ] Make setup store the messages it consumes before it confirms them (internal/setup)
-- [ ] Show in status whether the bot sees all group messages (internal/setup)
-- [ ] Document reading, privacy mode, and the BotFather step in the setup skill, README, and REQUIREMENTS (skills, docs)
+- [x] Keep a local store of messages per chat, last 500 each, safe for two processes at once (new store package)
+- [x] Add the read tool: pull new updates into the store for allowed chats, keep `/connect` commands for setup, note untrusted text in its description (internal/tools)
+- [x] Add each message that `send_message` posts to the store (internal/tools)
+- [x] Make setup store the messages it consumes before it confirms them (internal/setup)
+- [x] Show in status whether the bot sees all group messages (internal/setup)
+- [x] Document reading, privacy mode, and the BotFather step in the setup skill, README, and REQUIREMENTS (skills, docs)
 **Verify:** `go test ./internal/... -run 'Read|Store'` with a fake Bot API: a group message and a channel post arrive, then a read returns both plus a message sent with `send_message`, oldest first; a second read returns the same messages from the store; a message from a chat that is not allowed is not returned; a group message that setup consumed is still returned; a `/connect` that a read consumed still connects its chat in the next setup run.
 
 ### Phase 2 — Read the user's DMs to the bot
