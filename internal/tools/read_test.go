@@ -34,10 +34,11 @@ type fakeBot struct {
 	batch    int
 	polling  bool
 	conflict bool
+	migrated map[int64]int64
 }
 
 func newFakeBot(t *testing.T) *fakeBot {
-	f := &fakeBot{batch: 100, clock: 1_700_000_000}
+	f := &fakeBot{batch: 100, clock: 1_700_000_000, migrated: map[int64]int64{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -105,6 +106,11 @@ func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		reply(telegram.ChatMember{Status: "administrator", CanPostMessages: true})
 	case "sendMessage":
+		if to := f.migrated[chat]; to != 0 {
+			f.mu.Unlock()
+			fmt.Fprintf(w, `{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":%d}}`, to)
+			return
+		}
 		f.nextID++
 		m := telegram.Message{MessageID: f.nextID, Date: f.tick(), Chat: telegram.Chat{ID: chat, Type: "supergroup"}, From: &telegram.User{ID: 1, FirstName: "News Bot"}, Text: p.Text}
 		f.mu.Unlock()
@@ -453,6 +459,41 @@ func TestReadMigratedGroupKeepsHistory(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSendMessageToUpgradedGroupMigratesAndRetries(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, config.Chat{ID: -5, Title: "Dota", Username: "dota", Type: "group"}, channel)
+	call := connect(t, dir, api.srv.URL)
+	api.post(-5, "group", "Ann", "before")
+	read(t, call, nil)
+	api.mu.Lock()
+	api.migrated[-5] = -1005
+	api.mu.Unlock()
+
+	res := call("send_message", map[string]any{"chat": "-5", "text": "hi"})
+	if res.IsError {
+		t.Fatalf("send: %s", text(res))
+	}
+	if out, _ := json.Marshal(res.StructuredContent); !strings.Contains(string(out), `"chat_id":-1005`) {
+		t.Fatalf("out = %s", out)
+	}
+	if cfg, _ := config.Load(dir); !cfg.Allowed(-1005) || cfg.Allowed(-5) || !cfg.Allowed(-1001) {
+		t.Fatalf("allowed = %+v", cfg.AllowedChats)
+	}
+	if got := lines(read(t, call, map[string]any{"chat": "@dota"})); got != "Ann: before | News Bot: hi" {
+		t.Fatalf("got %q", got)
+	}
+
+	api.mu.Lock()
+	api.migrated[-1001] = -1002
+	api.mu.Unlock()
+	if res := call("send_message", map[string]any{"chat": "@news", "text": "x"}); !res.IsError {
+		t.Fatal("migrated a channel")
+	}
+	if cfg, _ := config.Load(dir); !cfg.Allowed(-1001) || cfg.Allowed(-1002) {
+		t.Fatalf("allowed = %+v", cfg.AllowedChats)
 	}
 }
 

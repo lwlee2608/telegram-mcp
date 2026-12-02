@@ -66,7 +66,13 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 		if err != nil {
 			return nil, SendMessageOutput{}, err
 		}
-		msg, err := telegram.NewClient(token, baseURL).SendMessage(ctx, strconv.FormatInt(chat.ID, 10), in.Text)
+		client := telegram.NewClient(token, baseURL)
+		msg, err := client.SendMessage(ctx, strconv.FormatInt(chat.ID, 10), in.Text)
+		if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && apiErr.MigrateTo != 0 {
+			if chat, err = migrate(ctx, st, configDir, chat.ID, apiErr.MigrateTo); err == nil {
+				msg, err = client.SendMessage(ctx, strconv.FormatInt(chat.ID, 10), in.Text)
+			}
+		}
 		if err != nil {
 			return nil, SendMessageOutput{}, err
 		}
@@ -156,6 +162,29 @@ func pull(ctx context.Context, st store.Store, client *telegram.Client, configDi
 	st.Bot = bot.Username
 	_, err = st.Pull(ctx, client, &cfg)
 	return err
+}
+
+func migrate(ctx context.Context, st store.Store, configDir string, from, to int64) (config.Chat, error) {
+	lockCtx, cancel := context.WithTimeout(ctx, pollLockWait)
+	defer cancel()
+	unlock, err := st.LockPoll(lockCtx)
+	if err != nil {
+		return config.Chat{}, err
+	}
+	defer unlock()
+	cfg, err := config.Load(configDir)
+	if err != nil {
+		return config.Chat{}, err
+	}
+	if cfg.Migrate(from, to) {
+		if err := st.MoveChat(from, to); err != nil {
+			return config.Chat{}, err
+		}
+		if err := config.Save(configDir, cfg); err != nil {
+			return config.Chat{}, err
+		}
+	}
+	return cfg.Resolve(strconv.FormatInt(to, 10))
 }
 
 func fetch(ctx context.Context, st store.Store, client *telegram.Client, configDir string) (note string) {
