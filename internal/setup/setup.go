@@ -157,28 +157,33 @@ func prune(ctx context.Context, client *telegram.Client, bot telegram.User, cfg 
 }
 
 func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, opts Options) ([]config.Chat, error) {
-	offset, err := skipBacklog(ctx, client)
-	if err != nil {
-		return nil, err
-	}
-
 	code := opts.Code
 	if code == "" {
 		code = newCode()
 	}
-	link := fmt.Sprintf("https://t.me/%s?startchannel&admin=post_messages", bot.Username)
-	fmt.Fprintf(opts.Out, "→ Add @%s to a channel or a group. Waiting up to %s...\n", bot.Username, opts.Wait)
-	fmt.Fprintf(opts.Out, "  Channel: pick it in the link that opens: %s\n", link)
-	fmt.Fprintf(opts.Out, "  Group:   in the group, use Add members and search @%s\n", bot.Username)
-	fmt.Fprintf(opts.Out, "  Already in the chat? Send this there: /connect@%s %s\n", bot.Username, code)
-	if opts.Open != nil {
-		opts.Open(link)
+	// A code given with --code was shown to the user before setup started, so
+	// a /connect with it may already be in the backlog; join events there may not.
+	updates, offset, err := skipBacklog(ctx, client, func(u telegram.Update) bool {
+		return opts.Code != "" && u.MyChatMember == nil && len(Chats([]telegram.Update{u}, bot.Username, code)) > 0
+	})
+	if err != nil {
+		return nil, err
+	}
+	found := Chats(updates, bot.Username, code)
+
+	if len(found) == 0 {
+		link := fmt.Sprintf("https://t.me/%s?startchannel&admin=post_messages", bot.Username)
+		fmt.Fprintf(opts.Out, "→ Add @%s to a channel or a group. Waiting up to %s...\n", bot.Username, opts.Wait)
+		fmt.Fprintf(opts.Out, "  Channel: pick it in the link that opens: %s\n", link)
+		fmt.Fprintf(opts.Out, "  Group:   in the group, use Add members and search @%s\n", bot.Username)
+		fmt.Fprintf(opts.Out, "  Already in the chat? Send this there: /connect@%s %s\n", bot.Username, code)
+		if opts.Open != nil {
+			opts.Open(link)
+		}
 	}
 
 	waitCtx, cancel := context.WithTimeout(ctx, opts.Wait)
 	defer cancel()
-	var updates []telegram.Update
-	var found []config.Chat
 	for len(found) == 0 {
 		batch, err := client.GetUpdates(waitCtx, offset, pollSec)
 		if waitCtx.Err() != nil {
@@ -219,12 +224,18 @@ func newCode() string {
 	return fmt.Sprintf("%06d", n.Int64())
 }
 
-func skipBacklog(ctx context.Context, client *telegram.Client) (int64, error) {
+func skipBacklog(ctx context.Context, client *telegram.Client, keep func(telegram.Update) bool) ([]telegram.Update, int64, error) {
+	var kept []telegram.Update
 	var offset int64
 	for {
 		batch, err := client.GetUpdates(ctx, offset, 0)
 		if err != nil || len(batch) == 0 {
-			return offset, err
+			return kept, offset, err
+		}
+		for _, u := range batch {
+			if keep(u) {
+				kept = append(kept, u)
+			}
 		}
 		offset = batch[len(batch)-1].UpdateID + 1
 	}

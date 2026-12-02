@@ -53,7 +53,7 @@ First create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and cop
 
 `telegram-mcp setup --no-wait` saves the token and checks the chats without waiting. `telegram-mcp status` shows the bot and whether it can post to each allowed chat, and changes nothing.
 
-The server reads the token and the allowed chats on each call, so no restart is needed after setup. Run setup again to add another chat. Setup ignores updates from before the run, and posts other than the connect command. Edit `config.json` to remove a chat.
+The server reads the token and the allowed chats on each call, so no restart is needed after setup. Run setup again to add another chat. Setup ignores posts other than the connect command, and updates from before the run, except a connect command with the code given by `--code`. Edit `config.json` to remove a chat.
 
 In the default permission mode, Claude Code asks before each `send_message` call. Do not add it to `permissions.allow`. Auto or bypass modes may skip the prompt.
 

@@ -421,12 +421,12 @@ func TestRunReaddedAllowedChannelEndsWait(t *testing.T) {
 }
 
 func TestRunConnectCode(t *testing.T) {
-	api := newFakeAPI(t, []telegram.Update{post(-3, "group", "/connect@news_bot 424242")}, []telegram.Update{post(-7, "supergroup", "/connect@news_bot 424242")})
+	api := newFakeAPI(t, nil, []telegram.Update{post(-7, "supergroup", "/connect@news_bot 424242")})
 	api.members[-7] = telegram.ChatMember{Status: "member"}
 	r := newRun(t, api, token)
 	r.opts.Wait = 5 * time.Second
-	r.opts.Code = "424242"
 
+	r.opts.Code = "424242"
 	if err := Run(context.Background(), r.opts); err != nil {
 		t.Fatal(err)
 	}
@@ -434,6 +434,37 @@ func TestRunConnectCode(t *testing.T) {
 		t.Fatalf("code not printed: %s", r.out.String())
 	}
 	if a := r.allowed(); len(a) != 1 || a[0].ID != -7 || a[0].Type != "supergroup" {
+		t.Fatalf("allowed = %+v", a)
+	}
+}
+
+func TestRunGivenCodeFoundInBacklog(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{member(-1, "administrator"), post(-3, "group", "/connect@news_bot 111111"), post(-7, "group", "/connect@news_bot 424242")}, nil)
+	api.members[-7] = telegram.ChatMember{Status: "member"}
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Code = "424242"
+
+	start := time.Now()
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if a := r.allowed(); len(a) != 1 || a[0].ID != -7 {
+		t.Fatalf("allowed = %+v", a)
+	}
+	if time.Since(start) > time.Second || len(r.opened) != 0 {
+		t.Fatalf("waited although the code was in the backlog")
+	}
+}
+
+func TestRunRandomCodeIgnoresBacklog(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{post(-7, "group", "/connect@news_bot 424242")}, nil)
+	r := newRun(t, api, token)
+
+	if err := Run(context.Background(), r.opts); err == nil {
+		t.Fatal("expected timeout error")
+	}
+	if a := r.allowed(); len(a) != 0 {
 		t.Fatalf("allowed = %+v", a)
 	}
 }
