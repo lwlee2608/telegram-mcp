@@ -64,19 +64,19 @@ func TestStoreDedupesAndAppliesEdits(t *testing.T) {
 	}
 }
 
-func TestStoreSkipsChatsNotAllowedButKeepsConnects(t *testing.T) {
+func TestStoreSkipsChatsNotAllowedButKeepsConnectsIncludingDM(t *testing.T) {
 	s := Store{Dir: t.TempDir(), Bot: "news_bot"}
-	dm := msg(5, 3, "/connect 424242")
-	dm.Message.Chat.Type = "private"
-	err := s.Add([]telegram.Update{msg(-1, 1, "secret"), msg(-1, 2, "/connect@NEWS_bot 424242"), msg(-3, 1, "/connect@other_bot 424242"), msg(-3, 2, "/connect 424242 now"), dm, msg(-2, 1, "ok")}, func(id int64) bool { return id == -2 })
+	dm, other := msg(5, 3, "/connect 424242"), msg(6, 4, "hi bot")
+	dm.Message.Chat.Type, other.Message.Chat.Type = "private", "private"
+	err := s.Add([]telegram.Update{msg(-1, 1, "secret"), msg(-1, 2, "/connect@NEWS_bot 424242"), msg(-3, 1, "/connect@other_bot 424242"), msg(-3, 2, "/connect 424242 now"), dm, other, msg(-2, 1, "ok")}, func(id int64) bool { return id == -2 })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(texts(t, s, -1, -2, 5)); got != "[ok]" {
+	if got := fmt.Sprint(texts(t, s, -1, -2, 5, 6)); got != "[ok]" {
 		t.Fatalf("got %s", got)
 	}
 	connects, _ := s.Connects()
-	if len(connects) != 1 || connects[0].Message.Chat.ID != -1 {
+	if len(connects) != 2 || connects[0].Message.Chat.ID != -1 || connects[1].Message.Chat.ID != 5 {
 		t.Fatalf("connects = %+v", connects)
 	}
 	if err := s.ClearConnects(); err != nil {

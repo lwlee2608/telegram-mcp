@@ -86,7 +86,8 @@ func (s Store) Pull(ctx context.Context, client *telegram.Client, allowed func(i
 	}
 }
 
-// Add stores messages from allowed chats and keeps /connect commands for setup.
+// Add stores messages from allowed chats and keeps /connect commands, DMs
+// included, for setup.
 func (s Store) Add(updates []telegram.Update, allowed func(int64) bool) error {
 	return s.update(func(d *data) {
 		for _, u := range updates {
@@ -94,7 +95,7 @@ func (s Store) Add(updates []telegram.Update, allowed func(int64) bool) error {
 			if m == nil {
 				continue
 			}
-			if (u.Message != nil || u.ChannelPost != nil) && m.Chat.Type != "private" && s.isConnect(m.Text) {
+			if (u.Message != nil || u.ChannelPost != nil) && s.isConnect(m.Text) {
 				d.Connects = last(append(d.Connects, u), keepConnects)
 			}
 			if text := m.Content(); text != "" && allowed(m.Chat.ID) {

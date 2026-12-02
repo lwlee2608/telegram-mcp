@@ -105,6 +105,9 @@ func Status(ctx context.Context, opts StatusOptions) error {
 	if err != nil {
 		return err
 	}
+	if cfg.Owner != nil {
+		fmt.Fprintf(opts.Out, "✓ Reads DMs from: %s\n", cfg.Owner)
+	}
 	ready := 0
 	for _, chat := range cfg.AllowedChats {
 		old := chat.ID
