@@ -26,7 +26,7 @@
 - **Build mode** — orchestrator; worker Opus 5.5 medium, reviewer Opus 5.5 high
 
 ## Progress
-Active: 3 · 10/10 tasks
+Active: none · 10/10 tasks
 
 ### Phase 1 — Read allowed groups and channels
 The agent can read what was said in an allowed group or channel, the bot's own posts included.
@@ -57,4 +57,5 @@ A group that Telegram upgrades to a supergroup keeps its messages and history wi
 The user posts in Dota - Team Dev and DMs the bot, then asks the agent to summarize the group and to read the DM. The agent shows both. Before this, the user turns off privacy mode in @BotFather, then removes the bot from Dota - Team Dev and adds it again.
 
 ## Notes
-- Two setup runs that prune at the same time can overwrite each other's config save (prune runs before the poll lock; Low). It can also undo an owner change after the old owner's DMs were deleted.
+- After a group upgrade, a later setup that sees a join or `/connect` in the supergroup drops `migrated_from`, so the old id stops resolving (Low; the error names the new id).
+- A join and an upgrade in the same setup batch, or a stale `/connect` from the old group, can save the dead id; the next send or prune heals it (Low).
