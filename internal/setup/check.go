@@ -34,7 +34,7 @@ func check(ctx context.Context, client *telegram.Client, bot telegram.User, chat
 	if apiErr, ok := errors.AsType[*telegram.APIError](err); ok {
 		switch {
 		case apiErr.MigrateTo != 0 && apiErr.MigrateTo != chat.ID:
-			chat.ID, chat.Type = apiErr.MigrateTo, "supergroup"
+			chat.ID, chat.Type, chat.MigratedFrom = apiErr.MigrateTo, "supergroup", chat.ID
 			return check(ctx, client, bot, chat)
 		case apiErr.Code == 403 || apiErr.Code == 400 && strings.Contains(strings.ToLower(apiErr.Description), "not found"):
 			return gone, fmt.Sprintf("@%s is not in it (%s)", bot.Username, apiErr.Description)
@@ -95,10 +95,18 @@ func Status(ctx context.Context, opts StatusOptions) error {
 		return err
 	}
 	fmt.Fprintf(opts.Out, "✓ Bot: @%s (token in %s)\n", bot.Username, store.Source())
+	if bot.CanReadAllGroupMessages {
+		fmt.Fprintln(opts.Out, "✓ Sees all group messages (privacy mode off)")
+	} else {
+		fmt.Fprintln(opts.Out, "! Sees only commands and replies in groups where it is not an admin (privacy mode on); to read them all, send /setprivacy to @BotFather, choose Disable, then remove the bot from each group and add it again")
+	}
 
 	cfg, err := config.Load(opts.ConfigDir)
 	if err != nil {
 		return err
+	}
+	if cfg.Owner != nil {
+		fmt.Fprintf(opts.Out, "✓ Reads DMs from: %s\n", cfg.Owner)
 	}
 	ready := 0
 	for _, chat := range cfg.AllowedChats {
@@ -118,6 +126,10 @@ func Status(ctx context.Context, opts StatusOptions) error {
 		case unknown:
 			fmt.Fprintf(opts.Out, "! Could not check: %s: %s\n", chat, reason)
 		}
+	}
+	if cfg.Owner != nil && len(cfg.AllowedChats) == 0 {
+		fmt.Fprintf(opts.Out, "Ready to read DMs from %s; no chat to post to yet.\n", cfg.Owner)
+		return nil
 	}
 	if ready == 0 {
 		return errors.New("no chat to post to; run setup")

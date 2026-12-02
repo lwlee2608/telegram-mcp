@@ -13,10 +13,14 @@ import (
 
 	"github.com/lwlee2608/telegram-mcp/internal/config"
 	"github.com/lwlee2608/telegram-mcp/internal/secret"
+	"github.com/lwlee2608/telegram-mcp/internal/store"
 	"github.com/lwlee2608/telegram-mcp/internal/telegram"
 )
 
-const pollSec = 10
+const (
+	pollSec  = 10
+	lockWait = 30 * time.Second
+)
 
 type Options struct {
 	ConfigDir string
@@ -28,16 +32,17 @@ type Options struct {
 	Wait      time.Duration
 	NoWait    bool
 	Group     bool
+	Owner     bool
 	Code      string
 }
 
 func Run(ctx context.Context, opts Options) error {
-	store := secret.Store{Dir: opts.ConfigDir}
-	current, err := store.Load()
+	secrets := secret.Store{Dir: opts.ConfigDir}
+	current, err := secrets.Load()
 	if err != nil {
 		return err
 	}
-	stored, err := store.LoadStored()
+	stored, err := secrets.LoadStored()
 	if err != nil {
 		return err
 	}
@@ -60,7 +65,7 @@ func Run(ctx context.Context, opts Options) error {
 				fmt.Fprintf(opts.Out, "! Bot changed from @%s to @%s\n", old.Username, bot.Username)
 			}
 		}
-		location, err := store.Save(token)
+		location, err := secrets.Save(token)
 		if err != nil {
 			return err
 		}
@@ -71,8 +76,9 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
-	if changed := prune(ctx, client, bot, &cfg, opts.Out); changed {
-		if err := config.Save(opts.ConfigDir, cfg); err != nil {
+	st := store.Store{Dir: opts.ConfigDir, Bot: bot.Username}
+	if edits := prune(ctx, client, bot, cfg, opts.Out); len(edits) > 0 {
+		if cfg, err = savePruned(ctx, st, opts.ConfigDir, edits, opts.Out); err != nil {
 			return err
 		}
 	}
@@ -88,8 +94,8 @@ func Run(ctx context.Context, opts Options) error {
 		for _, chat := range added {
 			fmt.Fprintf(opts.Out, "✓ Allowed chat added: %s\n", chat)
 		}
-		if err := config.Save(opts.ConfigDir, cfg); err != nil {
-			return err
+		if opts.Owner {
+			return nil
 		}
 	}
 
@@ -133,32 +139,75 @@ func readToken(opts Options, stored string) (string, error) {
 	return token, nil
 }
 
-func prune(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, out io.Writer) (changed bool) {
-	for _, chat := range slices.Clone(cfg.AllowedChats) {
+type edit struct {
+	id   int64
+	chat *config.Chat
+	done string
+}
+
+func prune(ctx context.Context, client *telegram.Client, bot telegram.User, cfg config.Config, out io.Writer) []edit {
+	var edits []edit
+	for _, chat := range cfg.AllowedChats {
 		old := chat
 		state, reason := check(ctx, client, bot, &chat)
-		if chat.ID != old.ID {
-			cfg.Remove(old.ID)
-			fmt.Fprintf(out, "✓ Group %d was upgraded to a supergroup; new id %d saved\n", old.ID, chat.ID)
-		}
-		if chat != old {
-			cfg.Add(chat)
-			changed = true
-		}
 		switch state {
 		case canPost:
 			fmt.Fprintf(out, "✓ Can post: %s\n", chat)
 		case cannotPost:
 			fmt.Fprintf(out, "! Cannot post: %s: %s\n", chat, reason)
-		case gone:
-			cfg.Remove(chat.ID)
-			changed = true
-			fmt.Fprintf(out, "✗ Removed: %s: %s\n", chat, reason)
 		case unknown:
 			fmt.Fprintf(out, "! Could not check: %s: %s\n", chat, reason)
 		}
+		switch {
+		case state == gone:
+			edits = append(edits, edit{old.ID, nil, fmt.Sprintf("✗ Removed: %s: %s\n", chat, reason)})
+		case chat.ID != old.ID:
+			edits = append(edits, edit{old.ID, &chat, fmt.Sprintf("✓ Group %d was upgraded to a supergroup; new id %d saved\n", old.ID, chat.ID)})
+		case chat != old:
+			edits = append(edits, edit{old.ID, &chat, ""})
+		}
 	}
-	return changed
+	return edits
+}
+
+// A read may have changed the config while prune checked the chats, so apply
+// prune's edits to the config as it is under the poll lock.
+func savePruned(ctx context.Context, st store.Store, dir string, edits []edit, out io.Writer) (config.Config, error) {
+	lockCtx, cancel := context.WithTimeout(ctx, lockWait)
+	unlock, err := st.LockPoll(lockCtx)
+	cancel()
+	if err != nil {
+		return config.Config{}, err
+	}
+	defer unlock()
+	cfg, err := config.Load(dir)
+	if err != nil {
+		return cfg, err
+	}
+	for _, e := range edits {
+		if !cfg.Allowed(e.id) {
+			continue
+		}
+		if e.chat == nil || e.chat.ID != e.id {
+			cfg.Remove(e.id)
+		}
+		if e.chat == nil {
+			continue
+		}
+		if e.chat.ID != e.id {
+			if err := st.MoveChat(e.id, e.chat.ID); err != nil {
+				return cfg, err
+			}
+		}
+		cfg.Add(*e.chat)
+	}
+	if err := config.Save(dir, cfg); err != nil {
+		return cfg, err
+	}
+	for _, e := range edits {
+		fmt.Fprint(out, e.done)
+	}
+	return cfg, nil
 }
 
 func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, opts Options) ([]config.Chat, error) {
@@ -166,17 +215,47 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 	if code == "" {
 		code = newCode()
 	}
-	// A code given with --code was shown to the user before setup started, so
-	// a /connect with it may already be in the backlog; join events there may not.
-	updates, offset, err := skipBacklog(ctx, client, func(u telegram.Update) bool {
-		return opts.Code != "" && u.MyChatMember == nil && len(Chats([]telegram.Update{u}, bot.Username, code)) > 0
-	})
+	st := store.Store{Dir: opts.ConfigDir, Bot: bot.Username}
+	lockCtx, cancel := context.WithTimeout(ctx, lockWait)
+	unlock, err := st.LockPoll(lockCtx)
+	cancel()
 	if err != nil {
 		return nil, err
 	}
-	found := Chats(updates, bot.Username, code)
+	defer unlock()
+	if *cfg, err = config.Load(opts.ConfigDir); err != nil {
+		return nil, err
+	}
 
-	if len(found) == 0 {
+	offset, err := st.Pull(ctx, client, cfg)
+	if err != nil {
+		return nil, err
+	}
+	// A code given with --code was shown to the user before setup started, so
+	// a /connect with it may already be stored (by a read or this backlog);
+	// join events there may not count.
+	var updates []telegram.Update
+	if opts.Code != "" {
+		if updates, err = st.Connects(); err != nil {
+			return nil, err
+		}
+	}
+	var found []config.Chat
+	var owners []config.Chat
+	leaked := false
+	match := func() bool {
+		if opts.Owner {
+			owners, leaked = Owners(updates, bot.Username, code), postedInChat(updates, bot.Username, code)
+			return len(owners) > 0 || leaked
+		}
+		found = Chats(updates, bot.Username, code)
+		return len(found) > 0
+	}
+	done := match()
+
+	if !done && opts.Owner {
+		fmt.Fprintf(opts.Out, "→ Open a private chat with @%s and send: /connect %s. Waiting up to %s...\n", bot.Username, code, opts.Wait)
+	} else if !done {
 		link := fmt.Sprintf("https://t.me/%s?startchannel&admin=post_messages", bot.Username)
 		if opts.Group {
 			fmt.Fprintf(opts.Out, "→ Add @%s to a group. Waiting up to %s...\n", bot.Username, opts.Wait)
@@ -193,7 +272,7 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 
 	waitCtx, cancel := context.WithTimeout(ctx, opts.Wait)
 	defer cancel()
-	for len(found) == 0 {
+	for !done {
 		batch, err := client.GetUpdates(waitCtx, offset, pollSec)
 		if waitCtx.Err() != nil {
 			break
@@ -205,15 +284,58 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 			continue
 		}
 		updates = append(updates, batch...)
+		done = match()
+		also := func(id int64) bool {
+			return !leaked && len(owners) == 1 && owners[0].ID == id || slices.ContainsFunc(found, func(c config.Chat) bool { return c.ID == id })
+		}
+		if err := st.AddBatch(batch, cfg, also); err != nil {
+			return nil, err
+		}
 		offset = batch[len(batch)-1].UpdateID + 1
-		found = Chats(updates, bot.Username, code)
 	}
-	if len(found) == 0 {
-		return nil, nil
+	if !done {
+		if err := st.ClearConnects(opts.Owner); err != nil || !opts.Owner {
+			return nil, err
+		}
+		return nil, fmt.Errorf("no DM with the code arrived; run setup --owner again, and send /connect <code> to @%s in a private chat during the wait", bot.Username)
 	}
 	_, _ = client.GetUpdates(ctx, offset, 0)
+	if err := st.ClearConnects(opts.Owner); err != nil {
+		return nil, err
+	}
+
+	if leaked {
+		return nil, errors.New("this code was posted in a group or channel, so its members know it; no owner recorded. Run setup --owner again with a new code, and send it only in your own DM to the bot")
+	}
+	if len(owners) > 1 {
+		names := make([]string, len(owners))
+		for i, o := range owners {
+			names[i] = o.String()
+		}
+		fmt.Fprintf(opts.Out, "! The code came in DMs from more than one account: %s\n", strings.Join(names, ", "))
+		return nil, errors.New("no owner recorded; run setup --owner again with a new code, and send it only in your own DM to the bot")
+	}
 
 	added := cfg.Add(found...)
+	var oldOwner *config.Chat
+	if len(owners) == 1 {
+		if cfg.Owner != nil && cfg.Owner.ID != owners[0].ID {
+			oldOwner = cfg.Owner
+			fmt.Fprintf(opts.Out, "! Owner changed from %s to %s; its stored DMs are deleted\n", cfg.Owner, owners[0])
+		}
+		cfg.Owner = &owners[0]
+	}
+	if err := config.Save(opts.ConfigDir, *cfg); err != nil {
+		return nil, err
+	}
+	if oldOwner != nil {
+		if err := st.DeleteChat(oldOwner.ID); err != nil {
+			return nil, err
+		}
+	}
+	if opts.Owner {
+		fmt.Fprintf(opts.Out, "✓ Owner recorded: %s; the agent can read this account's DMs to @%s\n", cfg.Owner, bot.Username)
+	}
 	for _, chat := range found {
 		if !slices.ContainsFunc(added, func(a config.Chat) bool { return a.ID == chat.ID }) {
 			fmt.Fprintf(opts.Out, "✓ Chat already allowed: %s\n", chat)
@@ -233,23 +355,6 @@ func newCode() string {
 	return fmt.Sprintf("%06d", n.Int64())
 }
 
-func skipBacklog(ctx context.Context, client *telegram.Client, keep func(telegram.Update) bool) ([]telegram.Update, int64, error) {
-	var kept []telegram.Update
-	var offset int64
-	for {
-		batch, err := client.GetUpdates(ctx, offset, 0)
-		if err != nil || len(batch) == 0 {
-			return kept, offset, err
-		}
-		for _, u := range batch {
-			if keep(u) {
-				kept = append(kept, u)
-			}
-		}
-		offset = batch[len(batch)-1].UpdateID + 1
-	}
-}
-
 func joined(chat telegram.Chat, status string) bool {
 	switch chat.Type {
 	case "channel":
@@ -261,8 +366,8 @@ func joined(chat telegram.Chat, status string) bool {
 }
 
 func isConnect(text, bot, code string) bool {
-	f := strings.Fields(text)
-	return len(f) == 2 && f[1] == code && (f[0] == "/connect" || strings.EqualFold(f[0], "/connect@"+bot))
+	got, ok := telegram.ConnectCode(text, bot)
+	return ok && got == code
 }
 
 func Chats(updates []telegram.Update, bot, code string) []config.Chat {
@@ -296,4 +401,28 @@ func Chats(updates []telegram.Update, bot, code string) []config.Chat {
 		}
 	}
 	return chats
+}
+
+func postedInChat(updates []telegram.Update, bot, code string) bool {
+	return slices.ContainsFunc(updates, func(u telegram.Update) bool {
+		m := u.Message
+		if m == nil {
+			m = u.ChannelPost
+		}
+		return m != nil && m.Chat.Type != "private" && isConnect(m.Text, bot, code)
+	})
+}
+
+func Owners(updates []telegram.Update, bot, code string) []config.Chat {
+	var owners []config.Chat
+	for _, u := range updates {
+		m := u.Message
+		if m == nil || m.Chat.Type != "private" || m.From == nil || !isConnect(m.Text, bot, code) {
+			continue
+		}
+		if !slices.ContainsFunc(owners, func(o config.Chat) bool { return o.ID == m.Chat.ID }) {
+			owners = append(owners, config.Chat{ID: m.Chat.ID, Title: m.From.Name(), Username: m.From.Username, Type: m.Chat.Type})
+		}
+	}
+	return owners
 }

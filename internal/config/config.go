@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -17,6 +18,8 @@ type Chat struct {
 	Title    string `json:"title,omitempty"`
 	Username string `json:"username,omitempty"`
 	Type     string `json:"type,omitempty"`
+	// A basic group has no @username, so the agent may still use its old id.
+	MigratedFrom int64 `json:"migrated_from,omitempty"`
 }
 
 func (c Chat) String() string {
@@ -28,6 +31,7 @@ func (c Chat) String() string {
 
 type Config struct {
 	AllowedChats []Chat `json:"allowed_chats"`
+	Owner        *Chat  `json:"owner,omitempty"`
 }
 
 func Dir() (string, error) {
@@ -61,7 +65,19 @@ func Save(dir string, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, fileName), append(data, '\n'), 0o600)
+	f, err := os.CreateTemp(dir, fileName+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, fileName))
 }
 
 func (c *Config) Add(chats ...Chat) (added []Chat) {
@@ -81,6 +97,30 @@ func (c *Config) Remove(id int64) {
 	if i := c.index(id); i >= 0 {
 		c.AllowedChats = append(c.AllowedChats[:i], c.AllowedChats[i+1:]...)
 	}
+}
+
+func (c *Config) Migrate(from, to int64) bool {
+	i := c.index(from)
+	if i < 0 || to == 0 || to == from || c.AllowedChats[i].Type == "channel" || c.AllowedChats[i].Type == "supergroup" {
+		return false
+	}
+	chat := c.AllowedChats[i]
+	chat.ID, chat.Type, chat.MigratedFrom = to, "supergroup", from
+	c.Remove(from)
+	c.Add(chat)
+	return true
+}
+
+func (c Config) Allowed(id int64) bool {
+	return c.index(id) >= 0
+}
+
+func (c Config) Readable() Config {
+	chats := slices.Clone(c.AllowedChats)
+	if c.Owner != nil {
+		chats = append(chats, *c.Owner)
+	}
+	return Config{AllowedChats: chats}
 }
 
 func (c Config) index(id int64) int {
@@ -106,6 +146,7 @@ func (c Config) Resolve(chat string) (Chat, error) {
 
 	for _, allowed := range c.AllowedChats {
 		if chat == strconv.FormatInt(allowed.ID, 10) ||
+			(allowed.MigratedFrom != 0 && chat == strconv.FormatInt(allowed.MigratedFrom, 10)) ||
 			(allowed.Username != "" && strings.EqualFold(strings.TrimPrefix(chat, "@"), allowed.Username)) {
 			return allowed, nil
 		}

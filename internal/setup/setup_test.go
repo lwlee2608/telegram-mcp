@@ -17,6 +17,7 @@ import (
 
 	"github.com/lwlee2608/telegram-mcp/internal/config"
 	"github.com/lwlee2608/telegram-mcp/internal/secret"
+	"github.com/lwlee2608/telegram-mcp/internal/store"
 	"github.com/lwlee2608/telegram-mcp/internal/telegram"
 )
 
@@ -105,6 +106,7 @@ type fakeAPI struct {
 	migrated map[int64]int64
 	bad      map[int64]string
 	methods  []string
+	readAll  bool
 }
 
 func newFakeAPI(t *testing.T, queue, onWait []telegram.Update) *fakeAPI {
@@ -143,7 +145,7 @@ func (f *fakeAPI) handle(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":2,"username":"old_bot"}}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"ok":true,"result":{"id":1,"username":"news_bot"}}`))
+		fmt.Fprintf(w, `{"ok":true,"result":{"id":1,"username":"news_bot","can_read_all_group_messages":%t}}`, f.readAll)
 		return
 	case "getChat":
 		typ, ok := f.types[p.ChatID]
@@ -296,6 +298,69 @@ func TestRunWaitsForBotToBeAdded(t *testing.T) {
 	}
 	if n := api.pending(); n != 0 {
 		t.Fatalf("%d updates left unconfirmed", n)
+	}
+}
+
+func TestRunStoresGroupMessagesDuringWait(t *testing.T) {
+	api := newFakeAPI(t, nil, []telegram.Update{post(-5, "supergroup", "said during the wait"), post(-9, "supergroup", "not allowed"), memberIn(-6, "supergroup", "member")})
+	api.members[-5] = telegram.ChatMember{Status: "member"}
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -5, Title: "G", Type: "supergroup"}}})
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := store.Store{Dir: r.opts.ConfigDir}.Messages([]int64{-5, -9}, 10)
+	if err != nil || len(msgs) != 1 || msgs[0].Text != "said during the wait" {
+		t.Fatalf("stored = %+v, %v", msgs, err)
+	}
+}
+
+func TestRunStoresMessageArrivingWithTheJoin(t *testing.T) {
+	api := newFakeAPI(t, nil, []telegram.Update{memberIn(-6, "supergroup", "member"), post(-6, "supergroup", "hello bot")})
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Group = true
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := store.Store{Dir: r.opts.ConfigDir}.Messages([]int64{-6}, 10)
+	if err != nil || len(msgs) != 1 || msgs[0].Text != "hello bot" {
+		t.Fatalf("stored = %+v, %v", msgs, err)
+	}
+}
+
+func TestRunKeepsChatAddedWhileWaitingForLockAndStoresItsMessages(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{post(-9, "supergroup", "sent to the other run's chat")}, []telegram.Update{memberIn(-6, "supergroup", "member")})
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Group = true
+	st := store.Store{Dir: r.opts.ConfigDir}
+	unlock, err := st.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error)
+	go func() { done <- Run(context.Background(), r.opts) }()
+	time.Sleep(200 * time.Millisecond)
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -9, Title: "Other", Type: "supergroup"}}})
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	var ids []int64
+	for _, c := range r.allowed() {
+		ids = append(ids, c.ID)
+	}
+	if fmt.Sprint(ids) != "[-9 -6]" {
+		t.Fatalf("allowed = %v", ids)
+	}
+	if msgs, _ := st.Messages([]int64{-9}, 10); len(msgs) != 1 {
+		t.Fatalf("stored = %+v", msgs)
 	}
 }
 
@@ -486,6 +551,166 @@ func TestRunGivenCodeFoundInBacklog(t *testing.T) {
 	}
 }
 
+func dm(from int64, name, text string) telegram.Update {
+	u := post(from, "private", text)
+	u.Message.From = &telegram.User{ID: from, FirstName: name, Username: strings.ToLower(name)}
+	return u
+}
+
+func TestRunOwnerDM(t *testing.T) {
+	api := newFakeAPI(t, nil, []telegram.Update{dm(43, "Eve", "/connect 111111"), dm(43, "Eve", "hi bot"), dm(42, "Jason", "/connect 424242"), dm(42, "Jason", "hello")})
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Code = "424242"
+	r.opts.Owner = true
+
+	start := time.Now()
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("kept waiting after the owner DM")
+	}
+	cfg, _ := config.Load(r.opts.ConfigDir)
+	if cfg.Owner == nil || cfg.Owner.ID != 42 || cfg.Owner.String() != "@jason (Jason)" || len(cfg.AllowedChats) != 0 {
+		t.Fatalf("config = %+v", cfg)
+	}
+	if len(r.opened) != 0 || strings.Contains(r.out.String(), "startchannel") {
+		t.Fatalf("owner run offered a chat link:\n%s", r.out.String())
+	}
+	for _, want := range []string{"/connect 424242", "Owner recorded: @jason (Jason)"} {
+		if !strings.Contains(r.out.String(), want) {
+			t.Fatalf("missing %q in:\n%s", want, r.out.String())
+		}
+	}
+	st := store.Store{Dir: r.opts.ConfigDir}
+	if msgs, _ := st.Messages([]int64{42}, 1); len(msgs) != 1 || msgs[0].Text != "hello" {
+		t.Fatalf("owner DM = %+v", msgs)
+	}
+	if msgs, _ := st.Messages([]int64{43}, 10); len(msgs) != 0 {
+		t.Fatalf("stored = %+v", msgs)
+	}
+
+	opts := StatusOptions{ConfigDir: r.opts.ConfigDir, BaseURL: api.srv.URL, Out: &bytes.Buffer{}}
+	_ = Status(context.Background(), opts)
+	if !strings.Contains(opts.Out.(*bytes.Buffer).String(), "Reads DMs from: @jason (Jason)") {
+		t.Fatalf("status:\n%s", opts.Out)
+	}
+}
+
+func TestRunOwnerDMFromTwoAccountsRecordsNone(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{dm(42, "Jason", "/connect 424242"), dm(66, "Mallory", "/connect 424242")}, nil)
+	r := newRun(t, api, token)
+	r.opts.Code = "424242"
+	r.opts.Owner = true
+	old := config.Chat{ID: 41, Title: "Old", Type: "private"}
+	_ = config.Save(r.opts.ConfigDir, config.Config{Owner: &old})
+
+	err := Run(context.Background(), r.opts)
+	if err == nil || !strings.Contains(err.Error(), "no owner recorded") || !strings.Contains(err.Error(), "new code") {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(r.out.String(), "more than one account: @jason (Jason), @mallory (Mallory)") {
+		t.Fatalf("output:\n%s", r.out.String())
+	}
+	if cfg, _ := config.Load(r.opts.ConfigDir); cfg.Owner == nil || *cfg.Owner != old {
+		t.Fatalf("owner = %+v", cfg.Owner)
+	}
+}
+
+func TestRunOwnerCodePostedInChatRecordsNone(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		queue, onWait []telegram.Update
+	}{
+		{"backlog", []telegram.Update{post(-7, "group", "/connect@news_bot 424242"), dm(66, "Mallory", "/connect 424242")}, nil},
+		{"wait", nil, []telegram.Update{post(-1001, "channel", "/connect 424242"), dm(66, "Mallory", "/connect 424242")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeAPI(t, tc.queue, tc.onWait)
+			r := newRun(t, api, token)
+			r.opts.Wait = 5 * time.Second
+			r.opts.Code = "424242"
+			r.opts.Owner = true
+
+			err := Run(context.Background(), r.opts)
+			if err == nil || !strings.Contains(err.Error(), "posted in a group or channel") || !strings.Contains(err.Error(), "new code") {
+				t.Fatalf("err = %v", err)
+			}
+			if cfg, _ := config.Load(r.opts.ConfigDir); cfg.Owner != nil {
+				t.Fatalf("owner = %+v", cfg.Owner)
+			}
+			if msgs, _ := (store.Store{Dir: r.opts.ConfigDir}).Messages([]int64{66}, 10); len(msgs) != 0 {
+				t.Fatalf("stored = %+v", msgs)
+			}
+		})
+	}
+}
+
+func TestRunOwnerChanged(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{dm(42, "Jason", "/connect 424242"), dm(42, "Jason", "/connect 424242")}, nil)
+	r := newRun(t, api, token)
+	r.opts.Code = "424242"
+	r.opts.Owner = true
+	_ = config.Save(r.opts.ConfigDir, config.Config{Owner: &config.Chat{ID: 41, Title: "Old", Type: "private"}})
+	st := store.Store{Dir: r.opts.ConfigDir}
+	if err := st.Add([]telegram.Update{dm(41, "Old", "old secret"), post(-5, "supergroup", "group talk")}, func(int64) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.out.String(), "Owner changed from 41 (Old) to @jason (Jason)") {
+		t.Fatalf("output:\n%s", r.out.String())
+	}
+	if cfg, _ := config.Load(r.opts.ConfigDir); cfg.Owner == nil || cfg.Owner.ID != 42 {
+		t.Fatalf("owner = %+v", cfg.Owner)
+	}
+	if msgs, _ := st.Messages([]int64{41}, 10); len(msgs) != 0 {
+		t.Fatalf("old owner's DMs kept: %+v", msgs)
+	}
+	if msgs, _ := st.Messages([]int64{-5}, 10); len(msgs) != 1 {
+		t.Fatalf("group messages = %+v", msgs)
+	}
+}
+
+func TestRunWithoutOwnerFlagIgnoresDMs(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{dm(42, "Jason", "/connect 424242")}, []telegram.Update{memberIn(-6, "supergroup", "member")})
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Code = "424242"
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := config.Load(r.opts.ConfigDir)
+	if cfg.Owner != nil || len(cfg.AllowedChats) != 1 || cfg.AllowedChats[0].ID != -6 {
+		t.Fatalf("config = %+v", cfg)
+	}
+	if connects, _ := (store.Store{Dir: r.opts.ConfigDir}).Connects(); len(connects) != 1 || connects[0].Message.Chat.ID != 42 {
+		t.Fatalf("pending DM connect not kept: %+v", connects)
+	}
+}
+
+func TestRunOwnerIgnoresChats(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{post(-7, "group", "/connect@news_bot 111111")}, []telegram.Update{memberIn(-6, "supergroup", "member")})
+	r := newRun(t, api, token)
+	r.opts.Code = "424242"
+	r.opts.Owner = true
+
+	err := Run(context.Background(), r.opts)
+	if err == nil || !strings.Contains(err.Error(), "no DM with the code arrived") {
+		t.Fatalf("err = %v", err)
+	}
+	if cfg, _ := config.Load(r.opts.ConfigDir); cfg.Owner != nil || len(cfg.AllowedChats) != 0 {
+		t.Fatalf("config = %+v", cfg)
+	}
+	if connects, _ := (store.Store{Dir: r.opts.ConfigDir}).Connects(); len(connects) != 1 || connects[0].Message.Chat.ID != -7 {
+		t.Fatalf("pending group connect not kept: %+v", connects)
+	}
+}
+
 func TestRunRandomCodeIgnoresBacklog(t *testing.T) {
 	api := newFakeAPI(t, []telegram.Update{post(-7, "group", "/connect@news_bot 424242")}, nil)
 	r := newRun(t, api, token)
@@ -606,7 +831,7 @@ func TestStatus(t *testing.T) {
 	if err := Status(context.Background(), opts); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Bot: @news_bot (token in system keyring)", "Can post: -1 (G)", "Cannot post: -2 (Gone)", "Ready."} {
+	for _, want := range []string{"Bot: @news_bot (token in system keyring)", "privacy mode on", "/setprivacy", "Can post: -1 (G)", "Cannot post: -2 (Gone)", "Ready."} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %q in:\n%s", want, out.String())
 		}
@@ -616,6 +841,14 @@ func TestStatus(t *testing.T) {
 	}
 	if api.called("getUpdates") {
 		t.Fatal("status read updates")
+	}
+
+	api.mu.Lock()
+	api.readAll = true
+	api.mu.Unlock()
+	out.Reset()
+	if err := Status(context.Background(), opts); err != nil || !strings.Contains(out.String(), "Sees all group messages") {
+		t.Fatalf("err = %v, out:\n%s", err, out.String())
 	}
 }
 
@@ -642,5 +875,144 @@ func TestRunCheckEdgeCases(t *testing.T) {
 		if !strings.Contains(r.out.String(), want) {
 			t.Fatalf("missing %q in:\n%s", want, r.out.String())
 		}
+	}
+}
+
+func basicGroup(t *testing.T, r *run) store.Store {
+	t.Helper()
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -10, Title: "Basic", Type: "group"}}})
+	st := store.Store{Dir: r.opts.ConfigDir}
+	old := post(-10, "group", "before the upgrade")
+	old.Message.MessageID, old.Message.Date = 7, 1
+	if err := st.Add([]telegram.Update{old}, func(int64) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func TestRunUpgradeInPruneKeepsHistory(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	api.migrated[-10] = -1000010
+	api.members[-1000010] = telegram.ChatMember{Status: "member"}
+	r := newRun(t, api, token)
+	r.opts.NoWait = true
+	st := basicGroup(t, r)
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if a := r.allowed(); len(a) != 1 || a[0] != (config.Chat{ID: -1000010, Title: "Basic", Type: "supergroup", MigratedFrom: -10}) {
+		t.Fatalf("allowed = %+v", a)
+	}
+	if msgs, _ := st.Messages([]int64{-1000010}, 10); len(msgs) != 1 || msgs[0].Text != "before the upgrade" {
+		t.Fatalf("stored = %+v", msgs)
+	}
+}
+
+func TestRunUpgradeInPruneBusyChangesNothing(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	api.migrated[-10] = -1000010
+	api.members[-1000010] = telegram.ChatMember{Status: "member"}
+	r := newRun(t, api, token)
+	r.opts.NoWait = true
+	st := basicGroup(t, r)
+	unlock, err := st.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if err := Run(ctx, r.opts); !errors.Is(err, store.ErrBusy) {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(r.out.String(), "new id") {
+		t.Fatalf("output:\n%s", r.out.String())
+	}
+	if a := r.allowed(); len(a) != 1 || a[0].ID != -10 {
+		t.Fatalf("allowed = %+v", a)
+	}
+	if msgs, _ := st.Messages([]int64{-10}, 10); len(msgs) != 1 {
+		t.Fatalf("history moved: %+v", msgs)
+	}
+}
+
+func TestRunUpgradeInPruneKeepsConfigSavedByRead(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	api.migrated[-10] = -1000010
+	api.members[-1000010] = telegram.ChatMember{Status: "member"}
+	api.members[-3] = telegram.ChatMember{Status: "left"}
+	r := newRun(t, api, token)
+	r.opts.NoWait = true
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -10, Title: "Basic", Type: "group"}, {ID: -3, Title: "Left", Type: "group"}}})
+	unlock, err := store.Store{Dir: r.opts.ConfigDir}.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error)
+	go func() { done <- Run(context.Background(), r.opts) }()
+	time.Sleep(200 * time.Millisecond)
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -1000010, Title: "Basic", Type: "supergroup"}, {ID: -3, Title: "Left", Type: "group"}, {ID: -9, Title: "Read", Type: "supergroup"}}})
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, c := range r.allowed() {
+		ids = append(ids, c.ID)
+	}
+	if fmt.Sprint(ids) != "[-1000010 -9]" {
+		t.Fatalf("allowed = %v\n%s", ids, r.out.String())
+	}
+}
+
+func TestRunMigrationDuringWaitKeepsGroup(t *testing.T) {
+	wait := []telegram.Update{post(-1000010, "supergroup", "after the upgrade"), post(-10, "group", ""), post(-1000010, "supergroup", ""), memberIn(-6, "supergroup", "member")}
+	wait[0].Message.MessageID, wait[0].Message.Date = 2, 2
+	wait[1].Message.MigrateTo, wait[2].Message.MigrateFrom = -1000010, -10
+	api := newFakeAPI(t, nil, wait)
+	api.members[-10] = telegram.ChatMember{Status: "member"}
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Group = true
+	st := basicGroup(t, r)
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, c := range r.allowed() {
+		ids = append(ids, c.ID)
+	}
+	if fmt.Sprint(ids) != "[-1000010 -6]" {
+		t.Fatalf("allowed = %v\n%s", ids, r.out.String())
+	}
+	msgs, _ := st.Messages([]int64{-1000010}, 10)
+	if len(msgs) != 2 || msgs[0].Text != "before the upgrade" || msgs[1].Text != "after the upgrade" {
+		t.Fatalf("stored = %+v", msgs)
+	}
+}
+
+func TestStatusOwnerOnly(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	keyring.MockInit()
+	t.Setenv(secret.EnvVar, "")
+	dir := t.TempDir()
+	_, _ = (secret.Store{Dir: dir}).Save(token)
+	out := &bytes.Buffer{}
+	opts := StatusOptions{ConfigDir: dir, BaseURL: api.srv.URL, Out: out}
+
+	if err := Status(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "no chat to post to") {
+		t.Fatalf("no owner: err = %v", err)
+	}
+	_ = config.Save(dir, config.Config{Owner: &config.Chat{ID: 42, Title: "Jason", Username: "jason", Type: "private"}})
+	out.Reset()
+	if err := Status(context.Background(), opts); err != nil {
+		t.Fatalf("err = %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "Ready to read DMs from @jason (Jason); no chat to post to yet") {
+		t.Fatalf("status:\n%s", out.String())
 	}
 }

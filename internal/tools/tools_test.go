@@ -17,7 +17,7 @@ import (
 
 const token = "123456:AAH-abcdefghijklmnopqrstuvwxyz_0123"
 
-func connect(t *testing.T, dir, baseURL string) func() *mcp.CallToolResult {
+func connect(t *testing.T, dir, baseURL string) func(tool string, args map[string]any) *mcp.CallToolResult {
 	t.Helper()
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()
@@ -29,10 +29,11 @@ func connect(t *testing.T, dir, baseURL string) func() *mcp.CallToolResult {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = session.Close() })
-	return func() *mcp.CallToolResult {
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "send_message", Arguments: map[string]any{"text": "hi"}})
+	return func(tool string, args map[string]any) *mcp.CallToolResult {
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return &mcp.CallToolResult{IsError: true}
 		}
 		return res
 	}
@@ -52,7 +53,7 @@ func TestSendMessageWithoutToken(t *testing.T) {
 	keyring.MockInit()
 	t.Setenv(secret.EnvVar, "")
 
-	res := connect(t, t.TempDir(), "http://127.0.0.1:1")()
+	res := connect(t, t.TempDir(), "http://127.0.0.1:1")("send_message", map[string]any{"text": "hi"})
 	if !res.IsError || !strings.Contains(text(res), "no bot token") {
 		t.Fatalf("result = %v %q", res.IsError, text(res))
 	}
@@ -76,13 +77,13 @@ func TestSendMessageLoadsTokenPerCall(t *testing.T) {
 	defer api.Close()
 
 	call := connect(t, dir, api.URL)
-	if res := call(); !res.IsError {
+	if res := call("send_message", map[string]any{"text": "hi"}); !res.IsError {
 		t.Fatal("sent without a token")
 	}
 	if _, err := (secret.Store{Dir: dir}).Save(token); err != nil {
 		t.Fatal(err)
 	}
-	res := call()
+	res := call("send_message", map[string]any{"text": "hi"})
 	if res.IsError {
 		t.Fatalf("error: %q", text(res))
 	}

@@ -18,7 +18,7 @@ var AppVersion = "dev"
 const usage = `Usage:
   telegram-mcp                         run the MCP server on stdio
   telegram-mcp setup [--no-wait] [--code 123456] [--wait 2m] [--no-register]
-  telegram-mcp status                  show the bot and whether it can post to each allowed chat
+  telegram-mcp status                  show the bot, whether it sees all group messages, and whether it can post to each allowed chat
 `
 
 func main() {

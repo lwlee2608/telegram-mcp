@@ -1,7 +1,7 @@
 {
   "name": "telegram-mcp",
   "private": true,
-  "description": "Post messages to your Telegram channel or group through your own bot.",
+  "description": "Post and read messages in your Telegram channel or group through your own bot.",
   "type": "module",
   "keywords": ["pi-package"],
   "pi": {
