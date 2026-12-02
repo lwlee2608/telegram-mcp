@@ -462,6 +462,7 @@ func TestReadMigrationFromChatNotAllowedChangesNothing(t *testing.T) {
 	before, _ := os.ReadFile(filepath.Join(dir, "config.json"))
 	api.migrate(-7, -1007)
 	api.post(-1007, "supergroup", "Eve", "not allowed")
+	api.migrate(-2, -1002)
 	api.post(-2, "supergroup", "Ann", "hello team")
 
 	if got := lines(read(t, connect(t, dir, api.srv.URL), nil)); got != "Ann: hello team" {

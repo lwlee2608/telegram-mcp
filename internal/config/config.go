@@ -87,7 +87,7 @@ func (c *Config) Remove(id int64) {
 
 func (c *Config) Migrate(from, to int64) bool {
 	i := c.index(from)
-	if i < 0 || to == 0 || to == from {
+	if i < 0 || to == 0 || to == from || c.AllowedChats[i].Type == "channel" || c.AllowedChats[i].Type == "supergroup" {
 		return false
 	}
 	chat := c.AllowedChats[i]

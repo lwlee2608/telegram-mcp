@@ -909,6 +909,36 @@ func TestRunUpgradeInPruneKeepsHistory(t *testing.T) {
 	}
 }
 
+func TestRunUpgradeInPruneKeepsConfigSavedByRead(t *testing.T) {
+	api := newFakeAPI(t, nil, nil)
+	api.migrated[-10] = -1000010
+	api.members[-1000010] = telegram.ChatMember{Status: "member"}
+	api.members[-3] = telegram.ChatMember{Status: "left"}
+	r := newRun(t, api, token)
+	r.opts.NoWait = true
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -10, Title: "Basic", Type: "group"}, {ID: -3, Title: "Left", Type: "group"}}})
+	unlock, err := store.Store{Dir: r.opts.ConfigDir}.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error)
+	go func() { done <- Run(context.Background(), r.opts) }()
+	time.Sleep(200 * time.Millisecond)
+	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{{ID: -1000010, Title: "Basic", Type: "supergroup"}, {ID: -3, Title: "Left", Type: "group"}, {ID: -9, Title: "Read", Type: "supergroup"}}})
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, c := range r.allowed() {
+		ids = append(ids, c.ID)
+	}
+	if fmt.Sprint(ids) != "[-1000010 -9]" {
+		t.Fatalf("allowed = %v\n%s", ids, r.out.String())
+	}
+}
+
 func TestRunMigrationDuringWaitKeepsGroup(t *testing.T) {
 	wait := []telegram.Update{post(-1000010, "supergroup", "after the upgrade"), post(-10, "group", ""), post(-1000010, "supergroup", ""), memberIn(-6, "supergroup", "member")}
 	wait[0].Message.MessageID, wait[0].Message.Date = 2, 2
