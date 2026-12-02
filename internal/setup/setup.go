@@ -24,6 +24,7 @@ type Options struct {
 	Prompt    func() (string, error)
 	Open      func(url string)
 	Wait      time.Duration
+	Group     bool
 }
 
 func Run(ctx context.Context, opts Options) error {
@@ -61,7 +62,7 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
-	added, err := findChannels(ctx, client, bot, &cfg, opts)
+	added, err := findChats(ctx, client, bot, &cfg, opts)
 	if err != nil {
 		return err
 	}
@@ -73,7 +74,7 @@ func Run(ctx context.Context, opts Options) error {
 	}
 
 	if len(cfg.AllowedChats) == 0 {
-		return fmt.Errorf("no channel found; run setup again and add @%[1]s with the link (if @%[1]s is already in the channel, remove it there first)", bot.Username)
+		return fmt.Errorf("no channel or group found; run setup again and add @%[1]s with the link (if @%[1]s is already in the chat, remove it there first)", bot.Username)
 	}
 	fmt.Fprintf(opts.Out, "✓ Allowed chats: %d (%s)\n", len(cfg.AllowedChats), opts.ConfigDir)
 	return nil
@@ -108,15 +109,18 @@ func readToken(opts Options, stored string) (string, error) {
 	return token, nil
 }
 
-func findChannels(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, opts Options) ([]config.Chat, error) {
+func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, opts Options) ([]config.Chat, error) {
 	offset, err := skipBacklog(ctx, client)
 	if err != nil {
 		return nil, err
 	}
 
-	link := fmt.Sprintf("https://t.me/%s?startchannel&admin=post_messages", bot.Username)
-	fmt.Fprintf(opts.Out, "→ Add @%s to your channel: %s\n", bot.Username, link)
-	fmt.Fprintf(opts.Out, "  If @%s is already in the channel, remove it there first.\n", bot.Username)
+	kind, link := "channel", fmt.Sprintf("https://t.me/%s?startchannel&admin=post_messages", bot.Username)
+	if opts.Group {
+		kind, link = "group", fmt.Sprintf("https://t.me/%s?startgroup", bot.Username)
+	}
+	fmt.Fprintf(opts.Out, "→ Add @%s to your %s: %s\n", bot.Username, kind, link)
+	fmt.Fprintf(opts.Out, "  If @%s is already in the %s, remove it there first.\n", bot.Username, kind)
 	fmt.Fprintf(opts.Out, "  Waiting up to %s...\n", opts.Wait)
 	if opts.Open != nil {
 		opts.Open(link)
@@ -139,7 +143,7 @@ func findChannels(ctx context.Context, client *telegram.Client, bot telegram.Use
 		}
 		updates = append(updates, batch...)
 		offset = batch[len(batch)-1].UpdateID + 1
-		found = Channels(updates)
+		found = Chats(updates)
 	}
 	if len(found) == 0 {
 		return nil, nil
@@ -149,7 +153,7 @@ func findChannels(ctx context.Context, client *telegram.Client, bot telegram.Use
 	added := cfg.Add(found...)
 	for _, chat := range found {
 		if !slices.ContainsFunc(added, func(a config.Chat) bool { return a.ID == chat.ID }) {
-			fmt.Fprintf(opts.Out, "✓ Channel already allowed: %s\n", chat)
+			fmt.Fprintf(opts.Out, "✓ Chat already allowed: %s\n", chat)
 		}
 	}
 	return added, nil
@@ -166,12 +170,22 @@ func skipBacklog(ctx context.Context, client *telegram.Client) (int64, error) {
 	}
 }
 
-func Channels(updates []telegram.Update) []config.Chat {
+func joined(chat telegram.Chat, status string) bool {
+	switch chat.Type {
+	case "channel":
+		return status == "administrator"
+	case "group", "supergroup":
+		return status == "member" || status == "administrator"
+	}
+	return false
+}
+
+func Chats(updates []telegram.Update) []config.Chat {
 	var order []int64
 	active := map[int64]*config.Chat{}
 
 	for _, u := range updates {
-		if u.MyChatMember == nil || u.MyChatMember.Chat.Type != "channel" {
+		if u.MyChatMember == nil || u.MyChatMember.Chat.Type == "private" {
 			continue
 		}
 		chat := u.MyChatMember.Chat
@@ -179,7 +193,7 @@ func Channels(updates []telegram.Update) []config.Chat {
 			order = append(order, chat.ID)
 		}
 		active[chat.ID] = nil
-		if u.MyChatMember.NewChatMember.Status == "administrator" {
+		if joined(chat, u.MyChatMember.NewChatMember.Status) {
 			active[chat.ID] = &config.Chat{ID: chat.ID, Title: chat.Title, Username: chat.Username}
 		}
 	}

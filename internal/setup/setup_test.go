@@ -37,7 +37,7 @@ func memberIn(id int64, typ, status string) telegram.Update {
 	}}
 }
 
-func TestChannels(t *testing.T) {
+func TestChats(t *testing.T) {
 	cases := []struct {
 		name    string
 		updates []telegram.Update
@@ -47,14 +47,18 @@ func TestChannels(t *testing.T) {
 		{"other update ignored (e.g. channel post)", []telegram.Update{other}, nil},
 		{"bot made admin", []telegram.Update{member(-1, "administrator")}, []int64{-1}},
 		{"bot joined as member only", []telegram.Update{member(-1, "member")}, nil},
-		{"group ignored", []telegram.Update{memberIn(-1, "supergroup", "administrator")}, nil},
+		{"group member", []telegram.Update{memberIn(-1, "group", "member")}, []int64{-1}},
+		{"supergroup admin", []telegram.Update{memberIn(-1, "supergroup", "administrator")}, []int64{-1}},
+		{"group restricted", []telegram.Update{memberIn(-1, "supergroup", "restricted")}, nil},
+		{"group left", []telegram.Update{memberIn(-1, "group", "member"), memberIn(-1, "group", "left")}, nil},
+		{"private chat ignored", []telegram.Update{memberIn(1, "private", "member")}, nil},
 		{"removed after add", []telegram.Update{member(-1, "administrator"), member(-1, "left")}, nil},
 		{"re-added", []telegram.Update{member(-1, "kicked"), member(-1, "administrator")}, []int64{-1}},
 		{"dedup, keeps order", []telegram.Update{member(-2, "administrator"), member(-1, "administrator"), member(-2, "administrator")}, []int64{-2, -1}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Channels(tc.updates)
+			got := Chats(tc.updates)
 			if len(got) != len(tc.want) {
 				t.Fatalf("got %+v, want %v", got, tc.want)
 			}
@@ -177,7 +181,7 @@ func TestRunIgnoresBacklog(t *testing.T) {
 	r := newRun(t, api, token+"\n")
 
 	err := Run(context.Background(), r.opts)
-	if err == nil || !strings.Contains(err.Error(), "no channel found") {
+	if err == nil || !strings.Contains(err.Error(), "no channel or group found") {
 		t.Fatalf("err = %v", err)
 	}
 	if len(r.allowed()) != 0 || len(r.opened) != 1 {
@@ -211,6 +215,23 @@ func TestRunWaitsForBotToBeAdded(t *testing.T) {
 	}
 	if n := api.pending(); n != 0 {
 		t.Fatalf("%d updates left unconfirmed", n)
+	}
+}
+
+func TestRunGroup(t *testing.T) {
+	api := newFakeAPI(t, nil, []telegram.Update{memberIn(-7, "group", "member")})
+	r := newRun(t, api, token)
+	r.opts.Wait = 5 * time.Second
+	r.opts.Group = true
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if want := "https://t.me/news_bot?startgroup"; len(r.opened) != 1 || r.opened[0] != want {
+		t.Fatalf("opened = %v", r.opened)
+	}
+	if a := r.allowed(); len(a) != 1 || a[0].ID != -7 {
+		t.Fatalf("allowed = %+v", a)
 	}
 }
 

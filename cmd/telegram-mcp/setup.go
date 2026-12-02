@@ -25,17 +25,18 @@ const serverName = "telegram"
 func runSetup(args []string) {
 	flags := flag.NewFlagSet("setup", flag.ExitOnError)
 	noRegister := flags.Bool("no-register", false, "do not register the server with Claude Code")
-	wait := flags.Duration("wait", 2*time.Minute, "how long to wait for the bot to be added to a channel")
+	wait := flags.Duration("wait", 2*time.Minute, "how long to wait for the bot to be added to a chat")
+	group := flags.Bool("group", false, "open the link that adds the bot to a group instead of a channel")
 	_ = flags.Parse(args)
 
-	if err := doSetup(*noRegister, *wait); err != nil {
+	if err := doSetup(*noRegister, *wait, *group); err != nil {
 		fmt.Fprintln(os.Stderr, "✗", err)
 		os.Exit(1)
 	}
 	fmt.Println("Done. Restart Claude Code, then run /mcp to check.")
 }
 
-func doSetup(noRegister bool, wait time.Duration) error {
+func doSetup(noRegister bool, wait time.Duration, group bool) error {
 	dir, err := config.Dir()
 	if err != nil {
 		return err
@@ -48,6 +49,7 @@ func doSetup(noRegister bool, wait time.Duration) error {
 		Clipboard: readClipboard,
 		Open:      openURL,
 		Wait:      wait,
+		Group:     group,
 	}
 	if term.IsTerminal(int(os.Stdin.Fd())) {
 		opts.Prompt = promptToken
