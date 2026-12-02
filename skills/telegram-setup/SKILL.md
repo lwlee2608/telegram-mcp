@@ -14,13 +14,13 @@ The user cannot see a command's output until the command ends. So get every fact
    - It says there is no bot token, or the user wants another bot: tell the user to create a bot with @BotFather (`/newbot`) if needed and copy its token to the clipboard. Wait until the user says it is copied.
 2. Run `<launcher> setup --no-register --no-wait`. It saves a new token from the clipboard, prints the bot as "Token valid: @<bot>", and checks each allowed chat. It removes a chat the bot is no longer in and prints "Removed". Report "Bot changed" and "Removed" lines to the user. If the user only wanted a new token, stop here.
 3. Make a connect code: run `od -An -N4 -tu4 /dev/urandom` and use the last 6 digits.
-4. Tell the user, with the real bot username and code, that setup waits 2 minutes and accepts any one of these:
+4. Ask the user whether the chat is a channel or a group, unless the user already said. Then tell the user, with the real bot username and code, that setup waits 2 minutes and accepts any one of these:
    - Channel: a Telegram link opens; pick the channel and keep the "Post messages" right. A channel posts under its own name.
-   - Group: in the group, use Add members and search @<bot>. Posts show as the bot. Close the channel link if it opens.
+   - Group: in the group, use Add members and search @<bot>. A member who is not an admin can do this when the group lets members add members. Posts show as the bot.
    - The bot is already in the chat: send `/connect@<bot> <code>` in that chat, then delete that message. This also works if sent before the wait starts.
 
    Tell the user to add the bot to a channel or group only after you say the wait has started: setup ignores a join from before it starts. Wait until the user is ready.
-5. Say "Starting the 2-minute wait now", then in the same reply run `<launcher> setup --no-register --code <code>`. Give it at least 3 minutes: set the tool timeout to 180000 ms when the tool has one. `--no-register` is required: the plugin or package already registers the server.
+5. Say "Starting the 2-minute wait now", then in the same reply run `<launcher> setup --no-register --code <code>`, and add `--group` for a group: it stops the channel link from opening. Give it at least 3 minutes: set the tool timeout to 180000 ms when the tool has one. `--no-register` is required: the plugin or package already registers the server.
 6. Report the result in one or two lines:
    - "Allowed chat added" or "Chat already allowed": name that chat.
    - "Cannot post": tell the user what to fix in Telegram (for example, give the bot the "Post messages" right).

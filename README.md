@@ -48,7 +48,7 @@ First create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and cop
 - checks each allowed chat, and removes a chat the bot is no longer in;
 - waits up to 2 minutes (`--wait`) for one of these, and adds that chat to `~/.config/telegram-mcp/config.json`:
   - **Channel:** pick it in the link that opens. The bot becomes admin with only the "Post messages" right. Posts show under the channel name.
-  - **Group:** in the group, use Add members and add the bot. Posts show as the bot.
+  - **Group:** in the group, use Add members and add the bot. Posts show as the bot. Add `--group` to not open the channel link.
   - **Bot already in the chat:** send the printed `/connect@<bot> <code>` command there, then delete it.
 
 `telegram-mcp setup --no-wait` saves the token and checks the chats without waiting. `telegram-mcp status` shows the bot and whether it can post to each allowed chat, and changes nothing.
