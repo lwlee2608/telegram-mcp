@@ -198,11 +198,11 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		}
 	}
 	var found []config.Chat
-	var owner *config.Chat
+	var owners []config.Chat
 	match := func() bool {
 		if opts.Owner {
-			owner = Owner(updates, bot.Username, code)
-			return owner != nil
+			owners = Owners(updates, bot.Username, code)
+			return len(owners) > 0
 		}
 		found = Chats(updates, bot.Username, code)
 		return len(found) > 0
@@ -242,7 +242,7 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		updates = append(updates, batch...)
 		done = match()
 		allowed := func(id int64) bool {
-			return readable.Allowed(id) || owner != nil && owner.ID == id || slices.ContainsFunc(found, func(c config.Chat) bool { return c.ID == id })
+			return readable.Allowed(id) || len(owners) == 1 && owners[0].ID == id || slices.ContainsFunc(found, func(c config.Chat) bool { return c.ID == id })
 		}
 		if err := st.Add(batch, allowed); err != nil {
 			return nil, err
@@ -260,15 +260,27 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		return nil, err
 	}
 
+	if len(owners) > 1 {
+		names := make([]string, len(owners))
+		for i, o := range owners {
+			names[i] = o.String()
+		}
+		fmt.Fprintf(opts.Out, "! The code came in DMs from more than one account: %s\n", strings.Join(names, ", "))
+		return nil, errors.New("no owner recorded; run setup --owner again with a new code, and send it only in your own DM to the bot")
+	}
+
 	added := cfg.Add(found...)
-	if owner != nil {
-		cfg.Owner = owner
+	if len(owners) == 1 {
+		if cfg.Owner != nil && cfg.Owner.ID != owners[0].ID {
+			fmt.Fprintf(opts.Out, "! Owner changed from %s to %s\n", cfg.Owner, owners[0])
+		}
+		cfg.Owner = &owners[0]
 	}
 	if err := config.Save(opts.ConfigDir, *cfg); err != nil {
 		return nil, err
 	}
-	if owner != nil {
-		fmt.Fprintf(opts.Out, "✓ Owner recorded: %s; the agent can read this account's DMs to @%s\n", owner, bot.Username)
+	if opts.Owner {
+		fmt.Fprintf(opts.Out, "✓ Owner recorded: %s; the agent can read this account's DMs to @%s\n", cfg.Owner, bot.Username)
 	}
 	for _, chat := range found {
 		if !slices.ContainsFunc(added, func(a config.Chat) bool { return a.ID == chat.ID }) {
@@ -337,12 +349,16 @@ func Chats(updates []telegram.Update, bot, code string) []config.Chat {
 	return chats
 }
 
-func Owner(updates []telegram.Update, bot, code string) *config.Chat {
-	var owner *config.Chat
+func Owners(updates []telegram.Update, bot, code string) []config.Chat {
+	var owners []config.Chat
 	for _, u := range updates {
-		if m := u.Message; m != nil && m.Chat.Type == "private" && m.From != nil && isConnect(m.Text, bot, code) {
-			owner = &config.Chat{ID: m.Chat.ID, Title: m.From.Name(), Username: m.From.Username, Type: m.Chat.Type}
+		m := u.Message
+		if m == nil || m.Chat.Type != "private" || m.From == nil || !isConnect(m.Text, bot, code) {
+			continue
+		}
+		if !slices.ContainsFunc(owners, func(o config.Chat) bool { return o.ID == m.Chat.ID }) {
+			owners = append(owners, config.Chat{ID: m.Chat.ID, Title: m.From.Name(), Username: m.From.Username, Type: m.Chat.Type})
 		}
 	}
-	return owner
+	return owners
 }

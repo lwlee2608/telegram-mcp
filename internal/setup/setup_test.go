@@ -598,6 +598,44 @@ func TestRunOwnerDM(t *testing.T) {
 	}
 }
 
+func TestRunOwnerDMFromTwoAccountsRecordsNone(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{dm(42, "Jason", "/connect 424242"), dm(66, "Mallory", "/connect 424242")}, nil)
+	r := newRun(t, api, token)
+	r.opts.Code = "424242"
+	r.opts.Owner = true
+	old := config.Chat{ID: 41, Title: "Old", Type: "private"}
+	_ = config.Save(r.opts.ConfigDir, config.Config{Owner: &old})
+
+	err := Run(context.Background(), r.opts)
+	if err == nil || !strings.Contains(err.Error(), "no owner recorded") || !strings.Contains(err.Error(), "new code") {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(r.out.String(), "more than one account: @jason (Jason), @mallory (Mallory)") {
+		t.Fatalf("output:\n%s", r.out.String())
+	}
+	if cfg, _ := config.Load(r.opts.ConfigDir); cfg.Owner == nil || *cfg.Owner != old {
+		t.Fatalf("owner = %+v", cfg.Owner)
+	}
+}
+
+func TestRunOwnerChanged(t *testing.T) {
+	api := newFakeAPI(t, []telegram.Update{dm(42, "Jason", "/connect 424242"), dm(42, "Jason", "/connect 424242")}, nil)
+	r := newRun(t, api, token)
+	r.opts.Code = "424242"
+	r.opts.Owner = true
+	_ = config.Save(r.opts.ConfigDir, config.Config{Owner: &config.Chat{ID: 41, Title: "Old", Type: "private"}})
+
+	if err := Run(context.Background(), r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.out.String(), "Owner changed from 41 (Old) to @jason (Jason)") {
+		t.Fatalf("output:\n%s", r.out.String())
+	}
+	if cfg, _ := config.Load(r.opts.ConfigDir); cfg.Owner == nil || cfg.Owner.ID != 42 {
+		t.Fatalf("owner = %+v", cfg.Owner)
+	}
+}
+
 func TestRunWithoutOwnerFlagIgnoresDMs(t *testing.T) {
 	api := newFakeAPI(t, []telegram.Update{dm(42, "Jason", "/connect 424242")}, []telegram.Update{memberIn(-6, "supergroup", "member")})
 	r := newRun(t, api, token)

@@ -38,7 +38,9 @@ This is its own setup run, apart from adding a chat. Do steps 1 and 2 first if t
 3. Run `<launcher> setup --no-register --owner --code <code>`, with the same tool timeout as step 5.
 4. Report the result:
    - "Owner recorded": the agent can now read that account's DMs to the bot with `read_messages`.
+   - "Owner changed": tell the user the old account no longer counts.
    - "no DM with the code arrived": run this section again with a new code.
+   - "more than one account": another account sent the code, so no owner was recorded. Run this section again with a new code that only the user sees.
 
 ## Read all group messages
 
