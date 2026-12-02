@@ -33,10 +33,15 @@ func NewClient(token, baseURL string) *Client {
 }
 
 type Chat struct {
-	ID       int64  `json:"id"`
-	Type     string `json:"type"`
-	Title    string `json:"title"`
-	Username string `json:"username"`
+	ID          int64            `json:"id"`
+	Type        string           `json:"type"`
+	Title       string           `json:"title"`
+	Username    string           `json:"username"`
+	Permissions *ChatPermissions `json:"permissions"`
+}
+
+type ChatPermissions struct {
+	CanSendMessages bool `json:"can_send_messages"`
 }
 
 type User struct {

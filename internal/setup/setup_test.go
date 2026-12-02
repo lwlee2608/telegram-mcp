@@ -101,11 +101,12 @@ type fakeAPI struct {
 	members  map[int64]telegram.ChatMember
 	failing  map[int64]bool
 	types    map[int64]string
+	muted    map[int64]bool
 	methods  []string
 }
 
 func newFakeAPI(t *testing.T, queue, onWait []telegram.Update) *fakeAPI {
-	f := &fakeAPI{members: map[int64]telegram.ChatMember{}, failing: map[int64]bool{}, types: map[int64]string{}}
+	f := &fakeAPI{members: map[int64]telegram.ChatMember{}, failing: map[int64]bool{}, types: map[int64]string{}, muted: map[int64]bool{}}
 	for _, u := range queue {
 		f.push(&f.queue, u)
 	}
@@ -144,11 +145,16 @@ func (f *fakeAPI) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	case "getChat":
 		typ, ok := f.types[p.ChatID]
+		if _, member := f.members[p.ChatID]; !ok && member {
+			typ, ok = "supergroup", true
+		}
 		if !ok {
 			_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"ok":true,"result":{"id":` + fmt.Sprint(p.ChatID) + `,"type":"` + typ + `"}}`))
+		chat := telegram.Chat{ID: p.ChatID, Type: typ, Permissions: &telegram.ChatPermissions{CanSendMessages: !f.muted[p.ChatID]}}
+		data, _ := json.Marshal(chat)
+		_, _ = w.Write([]byte(`{"ok":true,"result":` + string(data) + `}`))
 		return
 	case "getChatMember":
 		m, ok := f.members[p.ChatID]
@@ -474,9 +480,12 @@ func TestRunPrunesChatsTheBotLeft(t *testing.T) {
 	api.members[-1] = telegram.ChatMember{Status: "administrator", CanPostMessages: true}
 	api.members[-3] = telegram.ChatMember{Status: "left"}
 	api.members[-5] = telegram.ChatMember{Status: "member"}
+	api.types[-5] = "channel"
 	api.failing[-4] = true
 	api.members[-6] = telegram.ChatMember{Status: "member"}
 	api.types[-6] = "supergroup"
+	api.members[-8] = telegram.ChatMember{Status: "member"}
+	api.muted[-8] = true
 	r := newRun(t, api, token)
 	r.opts.NoWait = true
 	_ = config.Save(r.opts.ConfigDir, config.Config{AllowedChats: []config.Chat{
@@ -486,6 +495,7 @@ func TestRunPrunesChatsTheBotLeft(t *testing.T) {
 		{ID: -4, Title: "Network", Type: "channel"},
 		{ID: -5, Title: "Demoted"},
 		{ID: -6, Title: "Legacy group"},
+		{ID: -8, Title: "Muted", Type: "supergroup"},
 	}})
 
 	if err := Run(context.Background(), r.opts); err != nil {
@@ -495,10 +505,10 @@ func TestRunPrunesChatsTheBotLeft(t *testing.T) {
 	for _, c := range r.allowed() {
 		ids = append(ids, c.ID)
 	}
-	if fmt.Sprint(ids) != "[-1 -4 -5 -6]" {
+	if fmt.Sprint(ids) != "[-1 -4 -5 -6 -8]" {
 		t.Fatalf("allowed = %v\n%s", ids, r.out.String())
 	}
-	for _, want := range []string{"Removed: -2 (Unknown chat)", "Removed: -3 (Left)", "Could not check: -4 (Network)", "Cannot post: -5 (Demoted)", "Can post: -6 (Legacy group)"} {
+	for _, want := range []string{"Removed: -2 (Unknown chat)", "Removed: -3 (Left)", "Could not check: -4 (Network)", "Cannot post: -5 (Demoted)", "Can post: -6 (Legacy group)", "Cannot post: -8 (Muted): members may not send"} {
 		if !strings.Contains(r.out.String(), want) {
 			t.Fatalf("missing %q in:\n%s", want, r.out.String())
 		}

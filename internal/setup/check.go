@@ -49,6 +49,13 @@ func check(ctx context.Context, client *telegram.Client, bot telegram.User, chat
 		if channel {
 			return cannotPost, fmt.Sprintf("@%s is not an admin of the channel", bot.Username)
 		}
+		c, err := client.GetChat(ctx, chat.ID)
+		if err != nil {
+			return unknown, err.Error()
+		}
+		if c.Permissions != nil && !c.Permissions.CanSendMessages {
+			return cannotPost, "members may not send messages in this group; make the bot an admin or allow messages"
+		}
 		return canPost, ""
 	case "restricted":
 		if m.CanSendMessages {
