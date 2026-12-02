@@ -6,6 +6,26 @@ import (
 	"testing"
 )
 
+func TestFlagErrorOwner(t *testing.T) {
+	cases := []struct {
+		code  string
+		owner bool
+		bad   bool
+	}{
+		{"", false, false},
+		{"1234", false, false},
+		{"12a4", false, true},
+		{"", true, false},
+		{"12345", true, true},
+		{"123456", true, false},
+	}
+	for _, tc := range cases {
+		if got := flagError(tc.code, tc.owner); (got != "") != tc.bad {
+			t.Errorf("flagError(%q, %v) = %q", tc.code, tc.owner, got)
+		}
+	}
+}
+
 func TestParseRegistration(t *testing.T) {
 	out := `telegram:
   Scope: Local config (private to you in this project)

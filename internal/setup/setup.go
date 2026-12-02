@@ -199,10 +199,11 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 	}
 	var found []config.Chat
 	var owners []config.Chat
+	leaked := false
 	match := func() bool {
 		if opts.Owner {
-			owners = Owners(updates, bot.Username, code)
-			return len(owners) > 0
+			owners, leaked = Owners(updates, bot.Username, code), postedInChat(updates, bot.Username, code)
+			return len(owners) > 0 || leaked
 		}
 		found = Chats(updates, bot.Username, code)
 		return len(found) > 0
@@ -242,7 +243,7 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		updates = append(updates, batch...)
 		done = match()
 		allowed := func(id int64) bool {
-			return readable.Allowed(id) || len(owners) == 1 && owners[0].ID == id || slices.ContainsFunc(found, func(c config.Chat) bool { return c.ID == id })
+			return readable.Allowed(id) || !leaked && len(owners) == 1 && owners[0].ID == id || slices.ContainsFunc(found, func(c config.Chat) bool { return c.ID == id })
 		}
 		if err := st.Add(batch, allowed); err != nil {
 			return nil, err
@@ -260,6 +261,9 @@ func findChats(ctx context.Context, client *telegram.Client, bot telegram.User, 
 		return nil, err
 	}
 
+	if leaked {
+		return nil, errors.New("this code was posted in a group or channel, so its members know it; no owner recorded. Run setup --owner again with a new code, and send it only in your own DM to the bot")
+	}
 	if len(owners) > 1 {
 		names := make([]string, len(owners))
 		for i, o := range owners {
@@ -347,6 +351,16 @@ func Chats(updates []telegram.Update, bot, code string) []config.Chat {
 		}
 	}
 	return chats
+}
+
+func postedInChat(updates []telegram.Update, bot, code string) bool {
+	return slices.ContainsFunc(updates, func(u telegram.Update) bool {
+		m := u.Message
+		if m == nil {
+			m = u.ChannelPost
+		}
+		return m != nil && m.Chat.Type != "private" && isConnect(m.Text, bot, code)
+	})
 }
 
 func Owners(updates []telegram.Update, bot, code string) []config.Chat {

@@ -618,6 +618,35 @@ func TestRunOwnerDMFromTwoAccountsRecordsNone(t *testing.T) {
 	}
 }
 
+func TestRunOwnerCodePostedInChatRecordsNone(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		queue, onWait []telegram.Update
+	}{
+		{"backlog", []telegram.Update{post(-7, "group", "/connect@news_bot 424242"), dm(66, "Mallory", "/connect 424242")}, nil},
+		{"wait", nil, []telegram.Update{post(-1001, "channel", "/connect 424242"), dm(66, "Mallory", "/connect 424242")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeAPI(t, tc.queue, tc.onWait)
+			r := newRun(t, api, token)
+			r.opts.Wait = 5 * time.Second
+			r.opts.Code = "424242"
+			r.opts.Owner = true
+
+			err := Run(context.Background(), r.opts)
+			if err == nil || !strings.Contains(err.Error(), "posted in a group or channel") || !strings.Contains(err.Error(), "new code") {
+				t.Fatalf("err = %v", err)
+			}
+			if cfg, _ := config.Load(r.opts.ConfigDir); cfg.Owner != nil {
+				t.Fatalf("owner = %+v", cfg.Owner)
+			}
+			if msgs, _ := (store.Store{Dir: r.opts.ConfigDir}).Messages([]int64{66}, 10); len(msgs) != 0 {
+				t.Fatalf("stored = %+v", msgs)
+			}
+		})
+	}
+}
+
 func TestRunOwnerChanged(t *testing.T) {
 	api := newFakeAPI(t, []telegram.Update{dm(42, "Jason", "/connect 424242"), dm(42, "Jason", "/connect 424242")}, nil)
 	r := newRun(t, api, token)
@@ -655,7 +684,7 @@ func TestRunWithoutOwnerFlagIgnoresDMs(t *testing.T) {
 }
 
 func TestRunOwnerIgnoresChats(t *testing.T) {
-	api := newFakeAPI(t, []telegram.Update{post(-7, "group", "/connect@news_bot 424242")}, []telegram.Update{memberIn(-6, "supergroup", "member")})
+	api := newFakeAPI(t, []telegram.Update{post(-7, "group", "/connect@news_bot 111111")}, []telegram.Update{memberIn(-6, "supergroup", "member")})
 	r := newRun(t, api, token)
 	r.opts.Code = "424242"
 	r.opts.Owner = true
