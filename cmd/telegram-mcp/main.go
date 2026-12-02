@@ -18,7 +18,7 @@ var AppVersion = "dev"
 
 const usage = `Usage:
   telegram-mcp                         run the MCP server on stdio
-  telegram-mcp setup [--clipboard] [--no-register]
+  telegram-mcp setup [--no-register] [--wait 2m]
 `
 
 func main() {

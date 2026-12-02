@@ -13,7 +13,7 @@ A self-built MCP server that lets Claude Code send Telegram messages to a channe
 - Account: Telegram bot, added as channel admin. Posts show the channel name.
 - Language: Go, with the official MCP Go SDK and direct Bot API HTTPS calls.
 - Install with `go install`. Support macOS and Linux.
-- `telegram-mcp setup`: read the token (clipboard or hidden prompt), store it in the system keyring (file fallback), detect the bot's channels, save them as the allowlist, register with Claude Code (user scope).
+- `telegram-mcp setup`: as few user steps as possible. Read the token (clipboard, stored, or hidden prompt), store it in the system keyring (file fallback), open the Telegram "add bot to channel" link and wait for the user to pick a channel, save it to the allowlist, register with Claude Code (user scope).
 - Token lookup: env var, then keyring, then file.
 - The server only posts to allowed chats, and posts nothing while the allowlist is empty.
 

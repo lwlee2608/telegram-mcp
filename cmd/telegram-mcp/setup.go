@@ -2,12 +2,13 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
+	"time"
 
 	"github.com/atotto/clipboard"
 	"golang.org/x/term"
@@ -22,62 +23,66 @@ const serverName = "telegram"
 
 func runSetup(args []string) {
 	flags := flag.NewFlagSet("setup", flag.ExitOnError)
-	fromClipboard := flags.Bool("clipboard", false, "read the bot token from the clipboard")
 	noRegister := flags.Bool("no-register", false, "do not register the server with Claude Code")
+	wait := flags.Duration("wait", 2*time.Minute, "how long to wait for the bot to be added to a channel")
 	_ = flags.Parse(args)
 
-	if err := doSetup(*fromClipboard, *noRegister); err != nil {
+	if err := doSetup(*noRegister, *wait); err != nil {
 		fmt.Fprintln(os.Stderr, "✗", err)
 		os.Exit(1)
 	}
 	fmt.Println("Done. Restart Claude Code, then run /mcp to check.")
 }
 
-func doSetup(fromClipboard, noRegister bool) error {
+func doSetup(noRegister bool, wait time.Duration) error {
 	dir, err := config.Dir()
 	if err != nil {
 		return err
 	}
 
-	err = setup.Run(context.Background(), setup.Options{
+	opts := setup.Options{
 		ConfigDir: dir,
 		BaseURL:   telegram.DefaultBaseURL,
 		Out:       os.Stdout,
-		ReadToken: func() (string, error) { return readToken(dir, fromClipboard) },
-	})
-	if err != nil {
+		Clipboard: readClipboard,
+		Open:      openURL,
+		Wait:      wait,
+	}
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		opts.Prompt = promptToken
+	}
+	if err := setup.Run(context.Background(), opts); err != nil {
 		return err
 	}
+
 	if os.Getenv(secret.EnvVar) != "" {
 		fmt.Printf("! %s is set in this shell and overrides the stored token; remove the export\n", secret.EnvVar)
 	}
-
 	if noRegister {
 		return nil
 	}
 	return register()
 }
 
-func readToken(dir string, fromClipboard bool) (string, error) {
-	if fromClipboard {
-		text, err := clipboard.ReadAll()
-		if err != nil {
-			return "", fmt.Errorf("read clipboard: %w", err)
-		}
-		return strings.TrimSpace(text), nil
-	}
+func readClipboard() string {
+	text, _ := clipboard.ReadAll()
+	return text
+}
 
-	if stored, err := (secret.Store{Dir: dir}).Load(); err == nil && stored != "" {
-		return "", nil
-	}
-
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return "", errors.New("no terminal for input; copy the token and run `telegram-mcp setup --clipboard`")
-	}
+func promptToken() (string, error) {
 	fmt.Print("Paste bot token: ")
 	text, err := term.ReadPassword(int(os.Stdin.Fd()))
 	fmt.Println()
-	return strings.TrimSpace(string(text)), err
+	return string(text), err
+}
+
+func openURL(url string) {
+	switch {
+	case runtime.GOOS == "darwin":
+		_ = exec.Command("open", url).Start()
+	case os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "":
+		_ = exec.Command("xdg-open", url).Start()
+	}
 }
 
 func register() error {

@@ -83,11 +83,15 @@ func (c *Client) GetMe(ctx context.Context) (User, error) {
 	return user, err
 }
 
-// Pass no offset or allowed_updates: a negative offset drops queued updates,
-// and allowed_updates persists as the bot's setting.
-func (c *Client) GetUpdates(ctx context.Context) ([]Update, error) {
+// An offset confirms (drops) all earlier updates. Do not send allowed_updates:
+// Telegram keeps it as the bot's setting for later calls.
+func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSec int) ([]Update, error) {
+	params := struct {
+		Offset  int64 `json:"offset,omitempty"`
+		Timeout int   `json:"timeout,omitempty"`
+	}{offset, timeoutSec}
 	var updates []Update
-	err := c.call(ctx, "getUpdates", struct{}{}, &updates)
+	err := c.call(ctx, "getUpdates", params, &updates)
 	return updates, err
 }
 

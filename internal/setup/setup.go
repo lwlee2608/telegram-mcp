@@ -5,37 +5,36 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
+	"time"
 
 	"github.com/lwlee2608/telegram-mcp/internal/config"
 	"github.com/lwlee2608/telegram-mcp/internal/secret"
 	"github.com/lwlee2608/telegram-mcp/internal/telegram"
 )
 
+const pollSec = 10
+
 type Options struct {
 	ConfigDir string
 	BaseURL   string
 	Out       io.Writer
-	ReadToken func() (string, error)
+	Clipboard func() string
+	Prompt    func() (string, error)
+	Open      func(url string)
+	Wait      time.Duration
 }
 
 func Run(ctx context.Context, opts Options) error {
 	store := secret.Store{Dir: opts.ConfigDir}
-
-	token, err := opts.ReadToken()
+	stored, err := store.Load()
 	if err != nil {
 		return err
 	}
-	fresh := token != ""
-	if !fresh {
-		if token, err = store.Load(); err != nil {
-			return err
-		}
-		if token == "" {
-			return errors.New("no token given and none stored")
-		}
-	}
-	if !secret.Valid(token) {
-		return errors.New("that is not a bot token (expected 123456:ABC...); copy it again from @BotFather")
+
+	token, err := readToken(opts, stored)
+	if err != nil {
+		return err
 	}
 
 	client := telegram.NewClient(token, opts.BaseURL)
@@ -45,7 +44,7 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	fmt.Fprintf(opts.Out, "✓ Token valid: @%s\n", bot.Username)
 
-	if fresh {
+	if token != stored {
 		location, err := store.Save(token)
 		if err != nil {
 			return err
@@ -53,16 +52,15 @@ func Run(ctx context.Context, opts Options) error {
 		fmt.Fprintf(opts.Out, "✓ Token saved to %s\n", location)
 	}
 
-	updates, err := client.GetUpdates(ctx)
-	if err != nil {
-		return err
-	}
-
 	cfg, err := config.Load(opts.ConfigDir)
 	if err != nil {
 		return err
 	}
-	for _, chat := range cfg.Add(Channels(updates)...) {
+	added, err := findChannels(ctx, client, bot, &cfg, opts)
+	if err != nil {
+		return err
+	}
+	for _, chat := range added {
 		fmt.Fprintf(opts.Out, "✓ Allowed chat added: %s\n", chat)
 	}
 	if err := config.Save(opts.ConfigDir, cfg); err != nil {
@@ -70,10 +68,86 @@ func Run(ctx context.Context, opts Options) error {
 	}
 
 	if len(cfg.AllowedChats) == 0 {
-		return fmt.Errorf("no channel found; add @%s as channel admin, post any message in the channel, then run setup again", bot.Username)
+		return fmt.Errorf("no channel found; run setup again and add @%s with the link", bot.Username)
 	}
 	fmt.Fprintf(opts.Out, "✓ Allowed chats: %d (%s)\n", len(cfg.AllowedChats), opts.ConfigDir)
 	return nil
+}
+
+func readToken(opts Options, stored string) (string, error) {
+	token := ""
+	if opts.Clipboard != nil {
+		if text := strings.TrimSpace(opts.Clipboard()); secret.Valid(text) {
+			token = text
+			if token != stored {
+				fmt.Fprintln(opts.Out, "✓ Token read from clipboard")
+			}
+		}
+	}
+	if token == "" {
+		token = stored
+	}
+	if token == "" && opts.Prompt != nil {
+		text, err := opts.Prompt()
+		if err != nil {
+			return "", err
+		}
+		token = strings.TrimSpace(text)
+	}
+	if token == "" {
+		return "", errors.New("no bot token; copy it from @BotFather, then run setup again")
+	}
+	if !secret.Valid(token) {
+		return "", errors.New("that is not a bot token (expected 123456:ABC...); copy it again from @BotFather")
+	}
+	return token, nil
+}
+
+func findChannels(ctx context.Context, client *telegram.Client, bot telegram.User, cfg *config.Config, opts Options) ([]config.Chat, error) {
+	var updates []telegram.Update
+	var offset int64
+	for {
+		batch, err := client.GetUpdates(ctx, offset, 0)
+		if err != nil {
+			return nil, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		updates = append(updates, batch...)
+		offset = batch[len(batch)-1].UpdateID + 1
+	}
+
+	added := cfg.Add(Channels(updates)...)
+	if len(added) > 0 {
+		return added, nil
+	}
+
+	link := fmt.Sprintf("https://t.me/%s?startchannel&admin=post_messages", bot.Username)
+	fmt.Fprintf(opts.Out, "→ Add @%s to your channel: %s\n", bot.Username, link)
+	fmt.Fprintf(opts.Out, "  Waiting up to %s...\n", opts.Wait)
+	if opts.Open != nil {
+		opts.Open(link)
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, opts.Wait)
+	defer cancel()
+	for len(added) == 0 {
+		batch, err := client.GetUpdates(waitCtx, offset, pollSec)
+		if waitCtx.Err() != nil {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(batch) == 0 {
+			continue
+		}
+		updates = append(updates, batch...)
+		offset = batch[len(batch)-1].UpdateID + 1
+		added = cfg.Add(Channels(updates)...)
+	}
+	return added, nil
 }
 
 func Channels(updates []telegram.Update) []config.Chat {
