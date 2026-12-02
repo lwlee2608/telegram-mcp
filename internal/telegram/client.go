@@ -34,8 +34,28 @@ func NewClient(token, baseURL string) *Client {
 
 type Chat struct {
 	ID       int64  `json:"id"`
+	Type     string `json:"type"`
 	Title    string `json:"title"`
 	Username string `json:"username"`
+}
+
+type User struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+}
+
+type ChatMember struct {
+	Status string `json:"status"`
+}
+
+type ChatMemberUpdated struct {
+	Chat          Chat       `json:"chat"`
+	NewChatMember ChatMember `json:"new_chat_member"`
+}
+
+type Update struct {
+	UpdateID     int64              `json:"update_id"`
+	MyChatMember *ChatMemberUpdated `json:"my_chat_member"`
 }
 
 type Message struct {
@@ -54,6 +74,24 @@ func (c *Client) SendMessage(ctx context.Context, chat, text string) (Message, e
 	var msg Message
 	err := c.call(ctx, "sendMessage", map[string]string{"chat_id": chat, "text": text}, &msg)
 	return msg, err
+}
+
+func (c *Client) GetMe(ctx context.Context) (User, error) {
+	var user User
+	err := c.call(ctx, "getMe", struct{}{}, &user)
+	return user, err
+}
+
+// An offset confirms (drops) all earlier updates. Do not send allowed_updates:
+// Telegram keeps it as the bot's setting for later calls.
+func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSec int) ([]Update, error) {
+	params := struct {
+		Offset  int64 `json:"offset,omitempty"`
+		Timeout int   `json:"timeout,omitempty"`
+	}{offset, timeoutSec}
+	var updates []Update
+	err := c.call(ctx, "getUpdates", params, &updates)
+	return updates, err
 }
 
 func (c *Client) call(ctx context.Context, method string, params any, result any) error {

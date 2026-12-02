@@ -1,0 +1,115 @@
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+const fileName = "config.json"
+
+type Chat struct {
+	ID       int64  `json:"id"`
+	Title    string `json:"title,omitempty"`
+	Username string `json:"username,omitempty"`
+}
+
+func (c Chat) String() string {
+	if c.Username != "" {
+		return fmt.Sprintf("@%s (%s)", c.Username, c.Title)
+	}
+	return fmt.Sprintf("%d (%s)", c.ID, c.Title)
+}
+
+type Config struct {
+	AllowedChats []Chat `json:"allowed_chats"`
+}
+
+func Dir() (string, error) {
+	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
+		return filepath.Join(dir, "telegram-mcp"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config", "telegram-mcp"), nil
+}
+
+func Load(dir string) (Config, error) {
+	var cfg Config
+	data, err := os.ReadFile(filepath.Join(dir, fileName))
+	if errors.Is(err, os.ErrNotExist) {
+		return cfg, nil
+	}
+	if err != nil {
+		return cfg, err
+	}
+	return cfg, json.Unmarshal(data, &cfg)
+}
+
+func Save(dir string, cfg Config) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, fileName), append(data, '\n'), 0o600)
+}
+
+func (c *Config) Add(chats ...Chat) (added []Chat) {
+	for _, chat := range chats {
+		i := c.index(chat.ID)
+		if i < 0 {
+			c.AllowedChats = append(c.AllowedChats, chat)
+			added = append(added, chat)
+			continue
+		}
+		c.AllowedChats[i] = chat
+	}
+	return added
+}
+
+func (c Config) index(id int64) int {
+	for i, chat := range c.AllowedChats {
+		if chat.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (c Config) Resolve(chat string) (Chat, error) {
+	if len(c.AllowedChats) == 0 {
+		return Chat{}, errors.New("no allowed chats; run `telegram-mcp setup`")
+	}
+
+	if chat == "" {
+		if len(c.AllowedChats) == 1 {
+			return c.AllowedChats[0], nil
+		}
+		return Chat{}, fmt.Errorf("chat is required; allowed: %s", c.list())
+	}
+
+	for _, allowed := range c.AllowedChats {
+		if chat == strconv.FormatInt(allowed.ID, 10) ||
+			(allowed.Username != "" && strings.EqualFold(strings.TrimPrefix(chat, "@"), allowed.Username)) {
+			return allowed, nil
+		}
+	}
+	return Chat{}, fmt.Errorf("chat %q is not allowed; allowed: %s", chat, c.list())
+}
+
+func (c Config) list() string {
+	names := make([]string, len(c.AllowedChats))
+	for i, chat := range c.AllowedChats {
+		names[i] = chat.String()
+	}
+	return strings.Join(names, ", ")
+}
