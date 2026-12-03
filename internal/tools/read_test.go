@@ -35,6 +35,7 @@ type fakeBot struct {
 	polling  bool
 	conflict bool
 	migrated map[int64]int64
+	reacts   []string
 }
 
 func newFakeBot(t *testing.T) *fakeBot {
@@ -82,10 +83,12 @@ func (f *fakeBot) pending() int {
 
 func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
 	var p struct {
-		Offset  int64
-		Timeout int
-		ChatID  json.RawMessage `json:"chat_id"`
-		Text    string
+		Offset    int64
+		Timeout   int
+		ChatID    json.RawMessage `json:"chat_id"`
+		Text      string
+		MessageID int64 `json:"message_id"`
+		Reaction  json.RawMessage
 	}
 	_ = json.NewDecoder(r.Body).Decode(&p)
 	chat, _ := strconv.ParseInt(strings.Trim(string(p.ChatID), `"`), 10, 64)
@@ -115,6 +118,15 @@ func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
 		m := telegram.Message{MessageID: f.nextID, Date: f.tick(), Chat: telegram.Chat{ID: chat, Type: "supergroup"}, From: &telegram.User{ID: 1, FirstName: "News Bot"}, Text: p.Text}
 		f.mu.Unlock()
 		reply(m)
+	case "setMessageReaction":
+		f.reacts = append(f.reacts, fmt.Sprintf("%d %d %s", chat, p.MessageID, p.Reaction))
+		if to := f.migrated[chat]; to != 0 {
+			f.mu.Unlock()
+			fmt.Fprintf(w, `{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":%d}}`, to)
+			return
+		}
+		f.mu.Unlock()
+		reply(true)
 	case "getUpdates":
 		if f.polling || f.conflict {
 			f.mu.Unlock()

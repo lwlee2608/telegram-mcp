@@ -1,6 +1,6 @@
 ---
 name: telegram-setup
-description: Set up telegram-mcp or check it - save the Telegram bot token, allow a channel or group to post to and read, let the agent read the user's DMs to the bot, and let the bot read all group messages. Use when the user asks to set up, configure, check, or fix Telegram posting or reading, to add a channel or group, to read the user's DMs to the bot, when read_messages misses group messages, or when send_message or read_messages fails with "no bot token", "no allowed chats", "not allowed", or a Telegram error about the chat.
+description: Set up telegram-mcp or check it - save the Telegram bot token, allow a channel or group to post to and read, let the agent read the user's DMs to the bot, and let the bot read all group messages. Use when the user asks to set up, configure, check, or fix Telegram posting or reading, to add a channel or group, to read the user's DMs to the bot, when read_messages misses group messages, or when send_message, read_messages, or react_to_message fails with "no bot token", "no allowed chats", "not allowed", or a Telegram error about the chat.
 ---
 
 # Telegram setup
@@ -27,7 +27,7 @@ The user cannot see a command's output until the command ends. So get every fact
    - No such line, or "no channel or group found": nothing arrived. If the user added the bot before the wait started, the user removes it and adds it again during the next wait, or sends the connect command. Run step 5 again with a new code.
    - "another program is reading": a second program uses the same bot. The user stops it during setup, or creates a separate bot for telegram-mcp.
    - "another telegram-mcp process is reading": another setup run, or a read in another session, holds the updates. Wait until it ends, then run step 5 again with the same code.
-7. No restart is needed: the server reads the token and the allowed chats on each call. Offer to post a test message with `send_message`, or to read the chat with `read_messages`.
+7. No restart is needed: the server reads the token and the allowed chats on each call. Offer to post a test message with `send_message`, to read the chat with `read_messages`, or to react to a message with `react_to_message`.
 
 ## Read the user's DMs to the bot
 

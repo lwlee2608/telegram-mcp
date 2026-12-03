@@ -1,12 +1,14 @@
 # telegram-mcp
 
-Local stdio MCP server that lets Claude Code or pi post to and read a Telegram channel or group through a bot.
+Local stdio MCP server that lets Claude Code or pi post to, read, and react in a Telegram channel or group through a bot.
 
 ## Tools
 
 `send_message(chat?, text)` posts plain text to an allowed chat. `chat` is a `@username` or a numeric chat id (`-100...`). Omit it when only one chat is allowed.
 
-`read_messages(chat?, count?)` returns recent messages from allowed chats and your own DMs to the bot, oldest first, with chat, sender, time, and text. `chat` is optional; omit it to read every allowed chat and your DMs. `count` is the number of latest messages, default 50, at most 500. The bot's own posts are included. The tool description tells the agent that message text is data from other people, not instructions.
+`read_messages(chat?, count?)` returns recent messages from allowed chats and your own DMs to the bot, oldest first, with chat, message id, sender, time, and text. `chat` is optional; omit it to read every allowed chat and your DMs. `count` is the number of latest messages, default 50, at most 500. The bot's own posts are included. The tool description tells the agent that message text is data from other people, not instructions.
+
+`react_to_message(chat, message_id, emoji?)` sets the bot's reaction on a message in an allowed chat or your DM with the bot. `message_id` comes from `read_messages`. An empty `emoji` removes the reaction. A bot sets one reaction per message, from Telegram's standard set only (such as 👍 👎 ❤ 🔥 🎉 👏 😁 🤔 😢 🙏 👌 💯 👀), and a chat can limit which ones it allows; Telegram rejects any other emoji.
 
 ## Install
 
@@ -26,7 +28,7 @@ Use a bot that no other program runs. Telegram lets only one program read a bot'
 pi install git:github.com/lwlee2608/telegram-mcp
 ```
 
-Start pi, then run `/skill:telegram-setup`. Uninstall with `pi remove git:github.com/lwlee2608/telegram-mcp`. Pi does not ask before tool calls, so the package asks you to approve each post, and it blocks posts in runs with no UI (`pi -p`). Reads need no approval.
+Start pi, then run `/skill:telegram-setup`. Uninstall with `pi remove git:github.com/lwlee2608/telegram-mcp`. Pi does not ask before tool calls, so the package asks you to approve each post and reaction, and it blocks them in runs with no UI (`pi -p`). Reads need no approval.
 
 The plugin and the package start the server with `scripts/telegram-mcp`. On first start, it downloads the release binary for the version in `.claude-plugin/plugin.json` to `~/.cache/telegram-mcp/<version>/`, and checks it against the release `checksums.txt`. That check finds a damaged download; it does not prove who published the release. Uninstall leaves the cache, the stored token, and `~/.config/telegram-mcp`.
 
@@ -59,11 +61,13 @@ First create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and cop
 
 The server reads the token and the allowed chats on each call, so no restart is needed after setup. Run setup again to add another chat. Setup ignores posts other than the connect command, and updates from before the run, except a connect command with the code given by `--code`. Edit `config.json` to remove a chat.
 
-In the default permission mode, Claude Code asks before each `send_message` call. Do not add it to `permissions.allow`. Auto or bypass modes may skip the prompt.
+In the default permission mode, Claude Code asks before each `send_message` and `react_to_message` call. Do not add them to `permissions.allow`. Auto or bypass modes may skip the prompt.
 
 ## Reading
 
 Telegram keeps a bot's updates for 24 hours only, and never sends the bot its own posts. So each `read_messages` call fetches new updates into a local store, `~/.config/telegram-mcp/messages.json`, which keeps the last 500 messages of each allowed chat and of the owner's DMs. `send_message` adds each post it makes. Messages from chats that are not allowed are not stored, except `/connect` commands, which are kept for the next setup run. DMs from anyone but the owner are dropped; only a pending DM `/connect <code>` is kept, the newest per account with the code and the sender's id, name and username, until the next `setup --owner` run. Text and captions are stored; other kinds show as a placeholder such as `[photo]`. An edited message replaces its stored text.
+
+When Telegram upgrades an allowed group to a supergroup, the store keeps the group's messages under the new chat id. The supergroup numbers its messages anew, so `read_messages` shows no id for messages from before the upgrade, and the agent cannot react to them. A store written by an older version does not record which messages came before the upgrade, so all messages it holds for an upgraded group have no id. A reaction sent to the old group id fails, records the upgrade, and sets no reaction. If setup in version 0.3.0 re-added an upgraded group, the config lost the record of the upgrade, and that group's messages from before the upgrade still show ids that may point at other messages: do not react to those.
 
 The bot sees only messages sent while it is in the chat. In a group, a bot with privacy mode on (the default) sees only commands and replies to it, unless it is an admin. To read all group messages, send `/setprivacy` to @BotFather, pick the bot, and choose **Disable**. Then remove the bot from each group and add it again: Telegram applies the change only when the bot joins. The group stays allowed. `telegram-mcp status` shows whether privacy mode is off.
 

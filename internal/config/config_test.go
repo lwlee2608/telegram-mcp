@@ -59,6 +59,12 @@ func TestAdd(t *testing.T) {
 	if len(cfg.AllowedChats) != 2 || cfg.AllowedChats[0].Title != "News 2" {
 		t.Fatalf("chats = %+v", cfg.AllowedChats)
 	}
+
+	cfg = Config{AllowedChats: []Chat{{ID: -1005, Type: "supergroup", MigratedFrom: -5}}}
+	cfg.Add(Chat{ID: -1005, Title: "Dota", Type: "supergroup"})
+	if cfg.AllowedChats[0].MigratedFrom != -5 || cfg.AllowedChats[0].Title != "Dota" {
+		t.Fatalf("chats = %+v", cfg.AllowedChats)
+	}
 }
 
 func TestSaveLoad(t *testing.T) {

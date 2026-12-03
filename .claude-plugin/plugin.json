@@ -1,7 +1,7 @@
 {
   "name": "telegram-mcp",
-  "description": "Post and read messages in your Telegram channel or group through your own bot. Run /telegram-mcp:telegram-setup first.",
-  "version": "0.3.0",
+  "description": "Post, read, and react to messages in your Telegram channel or group through your own bot. Run /telegram-mcp:telegram-setup first.",
+  "version": "0.3.1",
   "author": { "name": "lwlee2608" },
   "repository": "https://github.com/lwlee2608/telegram-mcp",
   "keywords": ["telegram", "mcp", "channel"],
