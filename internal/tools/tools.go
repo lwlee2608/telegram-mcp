@@ -52,7 +52,7 @@ type ReadMessagesOutput struct {
 }
 
 type ReactInput struct {
-	Chat      string `json:"chat" jsonschema:"@username or numeric chat id of the message's chat, as read_messages shows it: an allowed channel or group, or the user's DM with the bot"`
+	Chat      string `json:"chat" jsonschema:"@username or numeric chat id of the message's chat, from read_messages' chat field without the title in parentheses: an allowed channel or group, or the user's DM with the bot"`
 	MessageID int64  `json:"message_id" jsonschema:"id of the message, from read_messages"`
 	Emoji     string `json:"emoji,omitempty" jsonschema:"one emoji from Telegram's standard reaction set, such as 👍 👎 ❤ 🔥 🎉 👏 😁 🤔 😢 🙏 👌 💯 👀; empty removes the bot's reaction"`
 }
