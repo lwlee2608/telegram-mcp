@@ -204,6 +204,24 @@ func (c *Client) SendMessage(ctx context.Context, chat, text string) (Message, e
 	return msg, err
 }
 
+type Reaction struct {
+	Type  string `json:"type"`
+	Emoji string `json:"emoji"`
+}
+
+func (c *Client) SetMessageReaction(ctx context.Context, chatID, messageID int64, emoji string) error {
+	params := struct {
+		ChatID    int64      `json:"chat_id"`
+		MessageID int64      `json:"message_id"`
+		Reaction  []Reaction `json:"reaction"`
+	}{chatID, messageID, []Reaction{}}
+	if emoji != "" {
+		params.Reaction = append(params.Reaction, Reaction{Type: "emoji", Emoji: emoji})
+	}
+	var ok bool
+	return c.call(ctx, "setMessageReaction", params, &ok)
+}
+
 func (c *Client) GetMe(ctx context.Context) (User, error) {
 	var user User
 	err := c.call(ctx, "getMe", struct{}{}, &user)

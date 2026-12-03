@@ -18,6 +18,7 @@ import (
 
 const (
 	fileName     = "messages.json"
+	version      = 1
 	keepPerChat  = 500
 	keepConnects = 100
 	keepDMs      = 10
@@ -31,9 +32,12 @@ type Message struct {
 	Date   int64  `json:"date"`
 	From   string `json:"from,omitempty"`
 	Text   string `json:"text"`
+	// Sent in a group before its upgrade; the supergroup reuses its id.
+	Old bool `json:"old,omitempty"`
 }
 
 type data struct {
+	Version    int                 `json:"version,omitempty"`
 	Chats      map[int64][]Message `json:"chats"`
 	Connects   []telegram.Update   `json:"connects,omitempty"`
 	DMConnects []telegram.Update   `json:"dm_connects,omitempty"`
@@ -205,6 +209,7 @@ func (d *data) put(chat int64, m Message) {
 
 func (d *data) move(from, to int64) {
 	for _, m := range d.Chats[from] {
+		m.Old = true
 		d.put(to, m)
 	}
 	delete(d.Chats, from)
@@ -239,6 +244,7 @@ func (s Store) load() (data, error) {
 	path := filepath.Join(s.Dir, fileName)
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
+		d.Version = version
 		return d, nil
 	}
 	if err != nil {
@@ -250,7 +256,28 @@ func (s Store) load() (data, error) {
 	if d.Chats == nil {
 		d.Chats = map[int64][]Message{}
 	}
-	return d, nil
+	return d, s.upgrade(&d)
+}
+
+// A store from before version 1 does not mark messages from before a group's
+// upgrade, so mark every message stored in an upgraded group.
+func (s Store) upgrade(d *data) error {
+	if d.Version >= version {
+		return nil
+	}
+	cfg, err := config.Load(s.Dir)
+	if err != nil {
+		return err
+	}
+	for _, c := range cfg.AllowedChats {
+		if c.MigratedFrom != 0 {
+			for i := range d.Chats[c.ID] {
+				d.Chats[c.ID][i].Old = true
+			}
+		}
+	}
+	d.Version = version
+	return nil
 }
 
 func (s Store) save(d data) error {
