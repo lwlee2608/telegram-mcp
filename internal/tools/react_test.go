@@ -91,10 +91,14 @@ func TestReactOutsideReadableChatsCallsNothing(t *testing.T) {
 func TestReactInUpgradedGroupRecordsUpgradeAndDoesNotRetry(t *testing.T) {
 	api := newFakeBot(t)
 	dir := setupDir(t, config.Chat{ID: -5, Title: "Dota", Type: "group"})
-	api.migrated[-5] = -1005
 	call := connect(t, dir, api.srv.URL)
+	api.post(-5, "group", "Ann", "before")
+	read(t, call, nil)
+	api.mu.Lock()
+	api.migrated[-5] = -1005
+	api.mu.Unlock()
 
-	res := call("react_to_message", map[string]any{"chat": "-5", "message_id": 3, "emoji": "👍"})
+	res := call("react_to_message", map[string]any{"chat": "-5", "message_id": 1, "emoji": "👍"})
 	if !res.IsError || !strings.Contains(text(res), "no reaction was set") || !strings.Contains(text(res), "-1005") {
 		t.Fatalf("result = %v %q", res.IsError, text(res))
 	}
@@ -105,11 +109,13 @@ func TestReactInUpgradedGroupRecordsUpgradeAndDoesNotRetry(t *testing.T) {
 		t.Fatalf("allowed = %+v", cfg.AllowedChats)
 	}
 
-	if res := call("react_to_message", map[string]any{"chat": "-5", "message_id": 3, "emoji": "👍"}); !res.IsError || !strings.Contains(text(res), "read its messages again") {
-		t.Fatalf("old id reacted: %v %q", res.IsError, text(res))
+	for _, chat := range []string{"-5", "-1005"} {
+		if res := call("react_to_message", map[string]any{"chat": chat, "message_id": 1, "emoji": "👍"}); !res.IsError || !strings.Contains(text(res), "read its messages again") {
+			t.Fatalf("old message reacted via %s: %v %q", chat, res.IsError, text(res))
+		}
 	}
 	if got := api.reactCalls(); len(got) != 1 {
-		t.Fatalf("calls after old id = %q", got)
+		t.Fatalf("calls after old message = %q", got)
 	}
 	if res := call("react_to_message", map[string]any{"chat": "-1005", "message_id": 3, "emoji": "👍"}); res.IsError {
 		t.Fatalf("react in supergroup: %s", text(res))

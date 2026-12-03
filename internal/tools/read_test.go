@@ -83,8 +83,8 @@ func (f *fakeBot) pending() int {
 
 func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
 	var p struct {
-		Offset  int64
-		Timeout int
+		Offset    int64
+		Timeout   int
 		ChatID    json.RawMessage `json:"chat_id"`
 		Text      string
 		MessageID int64 `json:"message_id"`

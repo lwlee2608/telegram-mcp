@@ -193,6 +193,25 @@ func (s Store) Messages(chats []int64, count int) ([]Message, error) {
 	return last(all, count), nil
 }
 
+// OldOnly reports whether id in chat names only messages from before the
+// group's upgrade, so the supergroup's message with that id is another one.
+func (s Store) OldOnly(chat, id int64) (bool, error) {
+	d, err := s.load()
+	if err != nil {
+		return false, err
+	}
+	old := false
+	for _, m := range d.Chats[chat] {
+		if m.ID == id {
+			if !m.Old {
+				return false, nil
+			}
+			old = true
+		}
+	}
+	return old, nil
+}
+
 // A group upgraded to a supergroup keeps its old messages under the new id,
 // and the supergroup numbers its messages anew, so an id alone is not unique.
 // An edit keeps the date the message was sent.

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,6 +89,7 @@ func (c *Config) Add(chats ...Chat) (added []Chat) {
 			added = append(added, chat)
 			continue
 		}
+		chat.MigratedFrom = cmp.Or(chat.MigratedFrom, c.AllowedChats[i].MigratedFrom)
 		c.AllowedChats[i] = chat
 	}
 	return added

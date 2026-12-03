@@ -168,6 +168,11 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 		if chat.MigratedFrom != 0 && in.Chat == strconv.FormatInt(chat.MigratedFrom, 10) {
 			return nil, ReactOutput{}, fmt.Errorf("group %d was upgraded to a supergroup with id %d, which numbers its messages anew; read its messages again and react with chat %d", chat.MigratedFrom, chat.ID, chat.ID)
 		}
+		if old, err := st.OldOnly(chat.ID, in.MessageID); err != nil {
+			return nil, ReactOutput{}, err
+		} else if old {
+			return nil, ReactOutput{}, fmt.Errorf("message %d is from before the group was upgraded to a supergroup, which numbers its messages anew; read its messages again and pick a message that has an id", in.MessageID)
+		}
 		err = telegram.NewClient(token, baseURL).SetMessageReaction(ctx, chat.ID, in.MessageID, in.Emoji)
 		if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && apiErr.MigrateTo != 0 {
 			if _, err := migrate(ctx, st, configDir, chat.ID, apiErr.MigrateTo); err != nil {
