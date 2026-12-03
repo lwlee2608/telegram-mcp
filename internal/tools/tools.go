@@ -176,7 +176,7 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 		err = telegram.NewClient(token, baseURL).SetMessageReaction(ctx, chat.ID, in.MessageID, in.Emoji)
 		if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && apiErr.MigrateTo != 0 {
 			if _, err := migrate(ctx, st, configDir, chat.ID, apiErr.MigrateTo); err != nil {
-				return nil, ReactOutput{}, err
+				return nil, ReactOutput{}, fmt.Errorf("no reaction was set: message %d belongs to the old group; read its messages again with chat %d: %w", in.MessageID, apiErr.MigrateTo, err)
 			}
 			return nil, ReactOutput{}, fmt.Errorf("group %d was upgraded to a supergroup with id %d, which numbers its messages anew, so no reaction was set; read its messages again and react with chat %d", chat.ID, apiErr.MigrateTo, apiErr.MigrateTo)
 		}

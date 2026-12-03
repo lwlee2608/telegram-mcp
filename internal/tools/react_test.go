@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lwlee2608/telegram-mcp/internal/config"
+	"github.com/lwlee2608/telegram-mcp/internal/store"
 )
 
 var owner = config.Chat{ID: 42, Title: "Jason", Type: "private"}
@@ -153,5 +155,24 @@ func TestReadHidesIDsInUpgradedGroupsOfOldStore(t *testing.T) {
 	api.post(-1005, "supergroup", "Ann", "new")
 	if got := ids(read(t, call, nil)); got != want+" new=1" {
 		t.Fatalf("ids = %q", got)
+	}
+}
+
+func TestReactUpgradeWhileSetupWaitsSaysNoReaction(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, config.Chat{ID: -5, Title: "Dota", Type: "group"})
+	api.migrated[-5] = -1005
+	unlock, err := store.Store{Dir: dir}.LockPoll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	res := connect(t, dir, api.srv.URL)("react_to_message", map[string]any{"chat": "-5", "message_id": 1, "emoji": "👍"})
+	if !res.IsError || !strings.Contains(text(res), "no reaction was set") || !strings.Contains(text(res), "retry after") {
+		t.Fatalf("result = %v %q", res.IsError, text(res))
+	}
+	if got := api.reactCalls(); len(got) != 1 {
+		t.Fatalf("calls = %q", got)
 	}
 }
