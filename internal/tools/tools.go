@@ -25,7 +25,7 @@ const (
 type SendMessageInput struct {
 	Chat    string `json:"chat,omitempty" jsonschema:"target chat: @username or numeric chat id of an allowed channel or group; required for replies; omit for plain posts when only one chat is allowed"`
 	Text    string `json:"text" jsonschema:"plain text to post, max 4096 characters"`
-	ReplyTo int64  `json:"reply_to,omitempty" jsonschema:"id of a message in chat, from read_messages, to post as a reply to; needs chat; omit for a plain post"`
+	ReplyTo *int64 `json:"reply_to,omitempty" jsonschema:"positive id of a message in chat, from read_messages, to post as a reply to; needs chat; omit for a plain post"`
 	Quote   string `json:"quote,omitempty" jsonschema:"part of the replied-to message to show as a quote: an exact substring of its text or caption, without the [photo]-style placeholder read_messages adds; needs reply_to"`
 }
 
@@ -75,11 +75,18 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 		Description: "Post a plain text message to a Telegram channel or group as the bot, optionally as a reply to a message there that quotes part of it. Only chats allowed by `telegram-mcp setup` are accepted.",
 		Annotations: &mcp.ToolAnnotations{Title: "Send Telegram message"},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in SendMessageInput) (*mcp.CallToolResult, SendMessageOutput, error) {
-		if in.Quote != "" && in.ReplyTo == 0 {
+		if in.Quote != "" && in.ReplyTo == nil {
 			return nil, SendMessageOutput{}, errors.New("quote needs reply_to")
 		}
-		if in.ReplyTo != 0 && in.Chat == "" {
-			return nil, SendMessageOutput{}, errors.New("reply_to needs chat")
+		var reply *telegram.ReplyParameters
+		if in.ReplyTo != nil {
+			if *in.ReplyTo <= 0 {
+				return nil, SendMessageOutput{}, errors.New("reply_to must be a positive message id")
+			}
+			if in.Chat == "" {
+				return nil, SendMessageOutput{}, errors.New("reply_to needs chat")
+			}
+			reply = &telegram.ReplyParameters{MessageID: *in.ReplyTo, Quote: in.Quote}
 		}
 		token, cfg, err := load(configDir)
 		if err != nil {
@@ -89,12 +96,10 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 		if err != nil {
 			return nil, SendMessageOutput{}, err
 		}
-		var reply *telegram.ReplyParameters
-		if in.ReplyTo != 0 {
-			if err := checkCurrent(st, chat, in.Chat, in.ReplyTo, "reply"); err != nil {
+		if reply != nil {
+			if err := checkCurrent(st, chat, in.Chat, reply.MessageID, "reply"); err != nil {
 				return nil, SendMessageOutput{}, err
 			}
-			reply = &telegram.ReplyParameters{MessageID: in.ReplyTo, Quote: in.Quote}
 		}
 		client := telegram.NewClient(token, baseURL)
 		msg, err := client.SendMessage(ctx, strconv.FormatInt(chat.ID, 10), in.Text, reply)

@@ -202,6 +202,11 @@ func TestSendReplyQuotesMessage(t *testing.T) {
 	if res := call("send_message", map[string]any{"text": "x", "reply_to": 1}); !res.IsError || !strings.Contains(text(res), "needs chat") {
 		t.Fatalf("reply_to without chat: %v %q", res.IsError, text(res))
 	}
+	for _, id := range []int{0, -1} {
+		if res := call("send_message", map[string]any{"chat": "-2", "text": "x", "reply_to": id}); !res.IsError {
+			t.Fatalf("posted with reply_to %d", id)
+		}
+	}
 	want := []string{`{"message_id":1,"quote":"live in uat?"}`, ``}
 	if got := api.replyCalls(); !slices.Equal(got, want) {
 		t.Fatalf("calls = %q", got)
