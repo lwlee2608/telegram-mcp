@@ -176,3 +176,62 @@ func TestReactUpgradeWhileSetupWaitsSaysNoReaction(t *testing.T) {
 		t.Fatalf("calls = %q", got)
 	}
 }
+
+func (f *fakeBot) replyCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.replies)
+}
+
+func TestSendReplyQuotesMessage(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, group)
+	api.post(-2, "supergroup", "Ann", "is it live in uat?")
+	call := connect(t, dir, api.srv.URL)
+	read(t, call, nil)
+
+	if res := call("send_message", map[string]any{"chat": "-2", "text": "yes", "reply_to": 1, "quote": "live in uat?"}); res.IsError {
+		t.Fatalf("reply: %s", text(res))
+	}
+	if res := call("send_message", map[string]any{"chat": "-2", "text": "plain"}); res.IsError {
+		t.Fatalf("plain: %s", text(res))
+	}
+	if res := call("send_message", map[string]any{"chat": "-2", "text": "x", "quote": "live"}); !res.IsError || !strings.Contains(text(res), "needs reply_to") {
+		t.Fatalf("quote without reply_to: %v %q", res.IsError, text(res))
+	}
+	want := []string{`{"message_id":1,"quote":"live in uat?"}`, ``}
+	if got := api.replyCalls(); !slices.Equal(got, want) {
+		t.Fatalf("calls = %q", got)
+	}
+}
+
+func TestSendReplyInUpgradedGroupPostsNothing(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, config.Chat{ID: -5, Title: "Dota", Type: "group"})
+	call := connect(t, dir, api.srv.URL)
+	api.post(-5, "group", "Ann", "before")
+	read(t, call, nil)
+	api.mu.Lock()
+	api.migrated[-5] = -1005
+	api.mu.Unlock()
+
+	res := call("send_message", map[string]any{"chat": "-5", "text": "hi", "reply_to": 1})
+	if !res.IsError || !strings.Contains(text(res), "nothing was posted") || !strings.Contains(text(res), "-1005") {
+		t.Fatalf("result = %v %q", res.IsError, text(res))
+	}
+	if got := api.replyCalls(); len(got) != 1 {
+		t.Fatalf("calls = %q", got)
+	}
+	if cfg, _ := config.Load(dir); !cfg.Allowed(-1005) || cfg.Allowed(-5) {
+		t.Fatalf("allowed = %+v", cfg.AllowedChats)
+	}
+
+	for _, chat := range []string{"-5", "-1005"} {
+		if res := call("send_message", map[string]any{"chat": chat, "text": "hi", "reply_to": 1}); !res.IsError || !strings.Contains(text(res), "read its messages again") {
+			t.Fatalf("replied to old message via %s: %v %q", chat, res.IsError, text(res))
+		}
+	}
+	if got := api.replyCalls(); len(got) != 1 {
+		t.Fatalf("calls after old message = %q", got)
+	}
+}

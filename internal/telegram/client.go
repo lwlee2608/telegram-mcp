@@ -198,9 +198,19 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("telegram %s: %d %s", e.Method, e.Code, e.Description)
 }
 
-func (c *Client) SendMessage(ctx context.Context, chat, text string) (Message, error) {
+type ReplyParameters struct {
+	MessageID int64  `json:"message_id"`
+	Quote     string `json:"quote,omitempty"`
+}
+
+func (c *Client) SendMessage(ctx context.Context, chat, text string, reply *ReplyParameters) (Message, error) {
+	params := struct {
+		ChatID string           `json:"chat_id"`
+		Text   string           `json:"text"`
+		Reply  *ReplyParameters `json:"reply_parameters,omitempty"`
+	}{chat, text, reply}
 	var msg Message
-	err := c.call(ctx, "sendMessage", map[string]string{"chat_id": chat, "text": text}, &msg)
+	err := c.call(ctx, "sendMessage", params, &msg)
 	return msg, err
 }
 

@@ -36,6 +36,7 @@ type fakeBot struct {
 	conflict bool
 	migrated map[int64]int64
 	reacts   []string
+	replies  []string
 }
 
 func newFakeBot(t *testing.T) *fakeBot {
@@ -89,6 +90,7 @@ func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
 		Text      string
 		MessageID int64 `json:"message_id"`
 		Reaction  json.RawMessage
+		Reply     json.RawMessage `json:"reply_parameters"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&p)
 	chat, _ := strconv.ParseInt(strings.Trim(string(p.ChatID), `"`), 10, 64)
@@ -109,6 +111,7 @@ func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		reply(telegram.ChatMember{Status: "administrator", CanPostMessages: true})
 	case "sendMessage":
+		f.replies = append(f.replies, string(p.Reply))
 		if to := f.migrated[chat]; to != 0 {
 			f.mu.Unlock()
 			fmt.Fprintf(w, `{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":%d}}`, to)

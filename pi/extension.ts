@@ -35,7 +35,7 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 		if (event.toolName !== sendTool) return;
-		const input = event.input as { chat?: string; text?: string };
+		const input = event.input as { chat?: string; text?: string; reply_to?: number; quote?: string };
 		let target = input.chat ?? "";
 		if (!target) {
 			const chat = onlyAllowedChat();
@@ -44,7 +44,10 @@ export default function (pi: ExtensionAPI) {
 				target = chat.username ? `@${chat.username}` : `${chat.title ?? ""} (${chat.id})`.trim();
 			}
 		}
-		const ok = ctx.hasUI && (await ctx.ui.confirm(`Post to Telegram ${target}`.trim() + "?", input.text ?? ""));
+		const reply = input.reply_to ? `as a reply to message ${input.reply_to}` : "";
+		const quote = input.quote ? `> ${input.quote}\n\n` : "";
+		const title = ["Post to Telegram", target, reply].filter(Boolean).join(" ") + "?";
+		const ok = ctx.hasUI && (await ctx.ui.confirm(title, quote + (input.text ?? "")));
 		if (!ok) return { block: true, reason: "The user did not approve this Telegram post." };
 	});
 }

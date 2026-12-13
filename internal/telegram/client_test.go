@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,7 +22,7 @@ func TestSendMessage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	msg, err := NewClient(testToken, srv.URL).SendMessage(context.Background(), "@news", "hello")
+	msg, err := NewClient(testToken, srv.URL).SendMessage(context.Background(), "@news", "hello", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,6 +37,30 @@ func TestSendMessage(t *testing.T) {
 	}
 }
 
+func TestSendMessageReply(t *testing.T) {
+	var gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		gotBody = string(data)
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":43,"chat":{"id":-100123}}}`))
+	}))
+	defer srv.Close()
+
+	client := NewClient(testToken, srv.URL)
+	if _, err := client.SendMessage(context.Background(), "-100123", "yes", &ReplyParameters{MessageID: 7, Quote: "live in uat?"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"chat_id":"-100123","text":"yes","reply_parameters":{"message_id":7,"quote":"live in uat?"}}`; gotBody != want {
+		t.Errorf("body = %s", gotBody)
+	}
+	if _, err := client.SendMessage(context.Background(), "-100123", "yes", nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"chat_id":"-100123","text":"yes"}`; gotBody != want {
+		t.Errorf("body = %s", gotBody)
+	}
+}
+
 func TestSendMessageAPIError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
@@ -43,7 +68,7 @@ func TestSendMessageAPIError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := NewClient(testToken, srv.URL).SendMessage(context.Background(), "@nope", "hi")
+	_, err := NewClient(testToken, srv.URL).SendMessage(context.Background(), "@nope", "hi", nil)
 	if err == nil || !strings.Contains(err.Error(), "chat not found") {
 		t.Fatalf("err = %v", err)
 	}
@@ -54,7 +79,7 @@ func TestSendMessageRedactsToken(t *testing.T) {
 	srv.Close()
 
 	for _, token := range []string{testToken, testToken + " ", testToken + "\n"} {
-		_, err := NewClient(token, srv.URL).SendMessage(context.Background(), "@news", "hi")
+		_, err := NewClient(token, srv.URL).SendMessage(context.Background(), "@news", "hi", nil)
 		if err == nil {
 			t.Fatal("expected error")
 		}
@@ -74,7 +99,7 @@ func TestSendMessageRefusesRedirect(t *testing.T) {
 	srv := httptest.NewServer(http.RedirectHandler(target.URL, http.StatusTemporaryRedirect))
 	defer srv.Close()
 
-	_, err := NewClient(testToken, srv.URL).SendMessage(context.Background(), "@news", "hi")
+	_, err := NewClient(testToken, srv.URL).SendMessage(context.Background(), "@news", "hi", nil)
 	if err == nil {
 		t.Fatal("expected error")
 	}

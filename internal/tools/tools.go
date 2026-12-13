@@ -23,8 +23,10 @@ const (
 )
 
 type SendMessageInput struct {
-	Chat string `json:"chat,omitempty" jsonschema:"target chat: @username or numeric chat id of an allowed channel or group; omit when only one chat is allowed"`
-	Text string `json:"text" jsonschema:"plain text to post, max 4096 characters"`
+	Chat    string `json:"chat,omitempty" jsonschema:"target chat: @username or numeric chat id of an allowed channel or group; omit when only one chat is allowed"`
+	Text    string `json:"text" jsonschema:"plain text to post, max 4096 characters"`
+	ReplyTo int64  `json:"reply_to,omitempty" jsonschema:"id of a message in the same chat, from read_messages, to post as a reply to; omit for a plain post"`
+	Quote   string `json:"quote,omitempty" jsonschema:"part of the replied-to message to show as a quote; must match its text exactly; needs reply_to"`
 }
 
 type SendMessageOutput struct {
@@ -70,9 +72,12 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "send_message",
-		Description: "Post a plain text message to a Telegram channel or group as the bot. Only chats allowed by `telegram-mcp setup` are accepted.",
+		Description: "Post a plain text message to a Telegram channel or group as the bot, optionally as a reply to a message there that quotes part of it. Only chats allowed by `telegram-mcp setup` are accepted.",
 		Annotations: &mcp.ToolAnnotations{Title: "Send Telegram message"},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in SendMessageInput) (*mcp.CallToolResult, SendMessageOutput, error) {
+		if in.Quote != "" && in.ReplyTo == 0 {
+			return nil, SendMessageOutput{}, errors.New("quote needs reply_to")
+		}
 		token, cfg, err := load(configDir)
 		if err != nil {
 			return nil, SendMessageOutput{}, err
@@ -81,11 +86,22 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 		if err != nil {
 			return nil, SendMessageOutput{}, err
 		}
+		var reply *telegram.ReplyParameters
+		if in.ReplyTo != 0 {
+			if err := checkCurrent(st, chat, in.Chat, in.ReplyTo, "reply"); err != nil {
+				return nil, SendMessageOutput{}, err
+			}
+			reply = &telegram.ReplyParameters{MessageID: in.ReplyTo, Quote: in.Quote}
+		}
 		client := telegram.NewClient(token, baseURL)
-		msg, err := client.SendMessage(ctx, strconv.FormatInt(chat.ID, 10), in.Text)
+		msg, err := client.SendMessage(ctx, strconv.FormatInt(chat.ID, 10), in.Text, reply)
 		if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && apiErr.MigrateTo != 0 {
-			if chat, err = migrate(ctx, st, configDir, chat.ID, apiErr.MigrateTo); err == nil {
-				msg, err = client.SendMessage(ctx, strconv.FormatInt(chat.ID, 10), in.Text)
+			from := chat.ID
+			if chat, err = migrate(ctx, st, configDir, from, apiErr.MigrateTo); err == nil {
+				if reply != nil {
+					return nil, SendMessageOutput{}, fmt.Errorf("nothing was posted: group %d was upgraded to a supergroup with id %d, which numbers its messages anew; read its messages again and reply with chat %d", from, chat.ID, chat.ID)
+				}
+				msg, err = client.SendMessage(ctx, strconv.FormatInt(chat.ID, 10), in.Text, nil)
 			}
 		}
 		if err != nil {
@@ -165,13 +181,8 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 		if err != nil {
 			return nil, ReactOutput{}, err
 		}
-		if chat.MigratedFrom != 0 && in.Chat == strconv.FormatInt(chat.MigratedFrom, 10) {
-			return nil, ReactOutput{}, fmt.Errorf("group %d was upgraded to a supergroup with id %d, which numbers its messages anew; read its messages again and react with chat %d", chat.MigratedFrom, chat.ID, chat.ID)
-		}
-		if old, err := st.OldOnly(chat.ID, in.MessageID); err != nil {
+		if err := checkCurrent(st, chat, in.Chat, in.MessageID, "react"); err != nil {
 			return nil, ReactOutput{}, err
-		} else if old {
-			return nil, ReactOutput{}, fmt.Errorf("message %d is from before the group was upgraded to a supergroup, which numbers its messages anew; read its messages again and pick a message that has an id", in.MessageID)
 		}
 		err = telegram.NewClient(token, baseURL).SetMessageReaction(ctx, chat.ID, in.MessageID, in.Emoji)
 		if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && apiErr.MigrateTo != 0 {
@@ -187,6 +198,22 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 	})
 
 	return server
+}
+
+// A supergroup numbers its messages anew, so an id read before a group was
+// upgraded does not name the same message after it.
+func checkCurrent(st store.Store, chat config.Chat, ref string, id int64, verb string) error {
+	if chat.MigratedFrom != 0 && ref == strconv.FormatInt(chat.MigratedFrom, 10) {
+		return fmt.Errorf("group %d was upgraded to a supergroup with id %d, which numbers its messages anew; read its messages again and %s with chat %d", chat.MigratedFrom, chat.ID, verb, chat.ID)
+	}
+	old, err := st.OldOnly(chat.ID, id)
+	if err != nil {
+		return err
+	}
+	if old {
+		return fmt.Errorf("message %d is from before the group was upgraded to a supergroup, which numbers its messages anew; read its messages again and pick a message that has an id", id)
+	}
+	return nil
 }
 
 func load(configDir string) (string, config.Config, error) {
