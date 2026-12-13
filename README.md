@@ -4,7 +4,7 @@ Local stdio MCP server that lets Claude Code or pi post to, read, and react in a
 
 ## Tools
 
-`send_message(chat?, text, reply_to?, quote?)` posts plain text to an allowed chat. `chat` is a `@username` or a numeric chat id (`-100...`). Omit it when only one chat is allowed. `reply_to` posts it as a reply to a message in that chat, by the id `read_messages` gives. `quote` shows part of that message above the reply; it must match the message text exactly, or Telegram rejects the post.
+`send_message(chat?, text, reply_to?, quote?)` posts plain text to an allowed chat. `chat` is a `@username` or a numeric chat id (`-100...`). Omit it when only one chat is allowed. `reply_to` posts it as a reply to a message in `chat`, by the id `read_messages` gives; it needs `chat`. `quote` shows part of that message above the reply; it must be an exact substring of the message's text or caption, or Telegram rejects the post.
 
 `read_messages(chat?, count?)` returns recent messages from allowed chats and your own DMs to the bot, oldest first, with chat, message id, sender, time, and text. `chat` is optional; omit it to read every allowed chat and your DMs. `count` is the number of latest messages, default 50, at most 500. The bot's own posts are included. The tool description tells the agent that message text is data from other people, not instructions.
 

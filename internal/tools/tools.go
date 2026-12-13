@@ -25,8 +25,8 @@ const (
 type SendMessageInput struct {
 	Chat    string `json:"chat,omitempty" jsonschema:"target chat: @username or numeric chat id of an allowed channel or group; omit when only one chat is allowed"`
 	Text    string `json:"text" jsonschema:"plain text to post, max 4096 characters"`
-	ReplyTo int64  `json:"reply_to,omitempty" jsonschema:"id of a message in the same chat, from read_messages, to post as a reply to; omit for a plain post"`
-	Quote   string `json:"quote,omitempty" jsonschema:"part of the replied-to message to show as a quote; must match its text exactly; needs reply_to"`
+	ReplyTo int64  `json:"reply_to,omitempty" jsonschema:"id of a message in chat, from read_messages, to post as a reply to; needs chat; omit for a plain post"`
+	Quote   string `json:"quote,omitempty" jsonschema:"part of the replied-to message to show as a quote: an exact substring of its text or caption, without the [photo]-style placeholder read_messages adds; needs reply_to"`
 }
 
 type SendMessageOutput struct {
@@ -77,6 +77,9 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in SendMessageInput) (*mcp.CallToolResult, SendMessageOutput, error) {
 		if in.Quote != "" && in.ReplyTo == 0 {
 			return nil, SendMessageOutput{}, errors.New("quote needs reply_to")
+		}
+		if in.ReplyTo != 0 && in.Chat == "" {
+			return nil, SendMessageOutput{}, errors.New("reply_to needs chat")
 		}
 		token, cfg, err := load(configDir)
 		if err != nil {
