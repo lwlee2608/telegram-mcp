@@ -36,6 +36,9 @@ export default function (pi: ExtensionAPI) {
 		}
 		if (event.toolName !== sendTool) return;
 		const input = event.input as { chat?: string; text?: string; reply_to?: number; quote?: string };
+		if (input.reply_to !== undefined && !input.chat) {
+			return { block: true, reason: "A Telegram reply needs an explicit chat." };
+		}
 		let target = input.chat ?? "";
 		if (!target) {
 			const chat = onlyAllowedChat();

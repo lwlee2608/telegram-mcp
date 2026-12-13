@@ -23,7 +23,7 @@ const (
 )
 
 type SendMessageInput struct {
-	Chat    string `json:"chat,omitempty" jsonschema:"target chat: @username or numeric chat id of an allowed channel or group; omit when only one chat is allowed"`
+	Chat    string `json:"chat,omitempty" jsonschema:"target chat: @username or numeric chat id of an allowed channel or group; required for replies; omit for plain posts when only one chat is allowed"`
 	Text    string `json:"text" jsonschema:"plain text to post, max 4096 characters"`
 	ReplyTo int64  `json:"reply_to,omitempty" jsonschema:"id of a message in chat, from read_messages, to post as a reply to; needs chat; omit for a plain post"`
 	Quote   string `json:"quote,omitempty" jsonschema:"part of the replied-to message to show as a quote: an exact substring of its text or caption, without the [photo]-style placeholder read_messages adds; needs reply_to"`
