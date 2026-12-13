@@ -51,7 +51,7 @@ export default function (pi: ExtensionAPI) {
 			}
 		}
 		const reply = input.reply_to ? `as a reply to message ${input.reply_to}` : "";
-		const quote = input.quote ? `> ${input.quote}\n\n` : "";
+		const quote = input.quote ? `${input.quote.replace(/\r\n?/g, "\n").replace(/^/gm, "> ")}\n\nReply:\n` : "";
 		const title = ["Post to Telegram", target, reply].filter(Boolean).join(" ") + "?";
 		const ok = ctx.hasUI && (await ctx.ui.confirm(title, quote + (input.text ?? "")));
 		if (!ok) return { block: true, reason: "The user did not approve this Telegram post." };
