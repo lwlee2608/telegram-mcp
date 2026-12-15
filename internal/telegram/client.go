@@ -6,13 +6,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
 
-const DefaultBaseURL = "https://api.telegram.org"
+const (
+	DefaultBaseURL  = "https://api.telegram.org"
+	MaxDownload     = 20 << 20
+	downloadTimeout = 2 * time.Minute
+)
 
 type Client struct {
 	token   string
@@ -118,6 +124,7 @@ type Message struct {
 	Text            string `json:"text,omitempty"`
 	Caption         string `json:"caption,omitempty"`
 	Kind            string `json:"kind,omitempty"`
+	File            *File  `json:"-"`
 	MigrateTo       int64  `json:"migrate_to_chat_id,omitempty"`
 	MigrateFrom     int64  `json:"migrate_from_chat_id,omitempty"`
 }
@@ -139,6 +146,36 @@ func (u Update) Migration() (from, to int64) {
 // an animation also has "document", a venue also has "location".
 var kinds = []string{"paid_media", "animation", "photo", "video", "video_note", "voice", "audio", "sticker", "document", "story", "game", "invoice", "giveaway", "giveaway_winners", "checklist", "poll", "venue", "location", "contact", "dice"}
 
+var FileKinds = []string{"animation", "photo", "video", "video_note", "voice", "audio", "sticker", "document"}
+
+type File struct {
+	ID       string `json:"file_id"`
+	Name     string `json:"file_name,omitempty"`
+	MimeType string `json:"mime_type,omitempty"`
+	Size     int64  `json:"file_size,omitempty"`
+	Path     string `json:"file_path,omitempty"`
+}
+
+func parseFile(kind string, raw json.RawMessage) *File {
+	if !slices.Contains(FileKinds, kind) {
+		return nil
+	}
+	var f File
+	if kind == "photo" {
+		var sizes []File
+		if json.Unmarshal(raw, &sizes) != nil || len(sizes) == 0 {
+			return nil
+		}
+		f = sizes[len(sizes)-1]
+	} else if json.Unmarshal(raw, &f) != nil {
+		return nil
+	}
+	if f.ID == "" {
+		return nil
+	}
+	return &f
+}
+
 func (m *Message) UnmarshalJSON(data []byte) error {
 	type plain Message
 	if err := json.Unmarshal(data, (*plain)(m)); err != nil {
@@ -149,8 +186,9 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	for _, k := range kinds {
-		if _, ok := keys[k]; ok {
+		if raw, ok := keys[k]; ok {
 			m.Kind = k
+			m.File = parseFile(k, raw)
 			break
 		}
 	}
@@ -248,6 +286,37 @@ func (c *Client) GetChatMember(ctx context.Context, chatID, userID int64) (ChatM
 	var member ChatMember
 	err := c.call(ctx, "getChatMember", map[string]int64{"chat_id": chatID, "user_id": userID}, &member)
 	return member, err
+}
+
+func (c *Client) GetFile(ctx context.Context, fileID string) (File, error) {
+	var f File
+	err := c.call(ctx, "getFile", map[string]string{"file_id": fileID}, &f)
+	return f, err
+}
+
+func (c *Client) Download(ctx context.Context, path string, w io.Writer) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/file/bot"+c.token+"/"+path, nil)
+	if err != nil {
+		return c.redact(err)
+	}
+	client := *c.http
+	client.Timeout = downloadTimeout
+	resp, err := client.Do(req)
+	if err != nil {
+		return c.redact(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("telegram download: HTTP %d", resp.StatusCode)
+	}
+	n, err := io.Copy(w, io.LimitReader(resp.Body, MaxDownload+1))
+	if err != nil {
+		return c.redact(err)
+	}
+	if n > MaxDownload {
+		return errors.New("telegram download: the file is larger than 20 MB")
+	}
+	return nil
 }
 
 // An offset confirms (drops) all earlier updates. Do not send allowed_updates:
