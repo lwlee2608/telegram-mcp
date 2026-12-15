@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const sendTool = "mcp__telegram__send_message";
@@ -56,7 +56,19 @@ export default function (pi: ExtensionAPI) {
 		const reply = input.reply_to ? `as a reply to message ${input.reply_to}` : "";
 		const quote = input.quote ? `${input.quote.replace(/\r\n?/g, "\n").replace(/^/gm, "> ")}\n\nReply:\n` : "";
 		const file = event.toolName === documentTool;
-		const title = [file ? `Send ${input.path ?? ""} to Telegram` : "Post to Telegram", target, reply].filter(Boolean).join(" ") + "?";
+		let what = "Post";
+		if (file) {
+			if (!isAbsolute(input.path ?? "")) return { block: true, reason: "send_document needs an absolute path." };
+			try {
+				// Approve and send the symlink's target, not the name the agent gave.
+				input.path = realpathSync(input.path ?? "");
+				const size = statSync(input.path).size;
+				what = `Send ${input.path} (${size < 1 << 20 ? `${(size / 1024).toFixed(1)} KB` : `${(size / (1 << 20)).toFixed(1)} MB`})`;
+			} catch (err) {
+				return { block: true, reason: `Cannot read ${input.path}: ${(err as Error).message}` };
+			}
+		}
+		const title = [`${what} to Telegram`, target, reply].filter(Boolean).join(" ") + "?";
 		const ok = ctx.hasUI && (await ctx.ui.confirm(title, quote + ((file ? input.caption : input.text) ?? "")));
 		if (!ok) return { block: true, reason: "The user did not approve this Telegram post." };
 	});
