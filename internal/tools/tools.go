@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"mime"
@@ -190,16 +191,15 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 			}
 		}
 		client := telegram.NewClient(token, baseURL)
-		msg, err := client.SendDocument(ctx, strconv.FormatInt(chat.ID, 10), fi.Name(), f, in.Caption, reply)
+		body := func() *io.SectionReader { return io.NewSectionReader(f, 0, fi.Size()) }
+		msg, err := client.SendDocument(ctx, strconv.FormatInt(chat.ID, 10), fi.Name(), body(), in.Caption, reply)
 		if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && apiErr.MigrateTo != 0 {
 			from := chat.ID
 			if chat, err = migrate(ctx, st, configDir, from, apiErr.MigrateTo); err == nil {
 				if reply != nil {
 					return nil, SendMessageOutput{}, fmt.Errorf("nothing was sent: group %d was upgraded to a supergroup with id %d, which numbers its messages anew; read its messages again and reply with chat %d", from, chat.ID, chat.ID)
 				}
-				if _, err = f.Seek(0, 0); err == nil {
-					msg, err = client.SendDocument(ctx, strconv.FormatInt(chat.ID, 10), fi.Name(), f, in.Caption, nil)
-				}
+				msg, err = client.SendDocument(ctx, strconv.FormatInt(chat.ID, 10), fi.Name(), body(), in.Caption, nil)
 			}
 		}
 		if err != nil {
