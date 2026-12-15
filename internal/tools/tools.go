@@ -195,7 +195,7 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 			if !m.Old {
 				rm.ID = m.ID
 				if m.File != nil {
-					rm.Attachment = &Attachment{Name: m.File.Name, Size: m.File.Size}
+					rm.Attachment = &Attachment{Name: safeName(m.File.Name), Size: m.File.Size}
 				}
 			}
 			out.Messages = append(out.Messages, rm)

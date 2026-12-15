@@ -58,7 +58,7 @@ func TestGetAttachmentDownloadsDocumentAndPhoto(t *testing.T) {
 	if got := lines(out); got != "Ann: [document] | Ann: [photo] look" {
 		t.Fatalf("got %q", got)
 	}
-	if a := out.Messages[0].Attachment; a == nil || a.Name != "../../evil/report.pdf" || a.Size != 15 {
+	if a := out.Messages[0].Attachment; a == nil || a.Name != "report.pdf" || a.Size != 15 {
 		t.Fatalf("attachment = %+v", a)
 	}
 
