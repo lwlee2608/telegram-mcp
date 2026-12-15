@@ -104,6 +104,23 @@ func TestSendDocumentMigratedGroup(t *testing.T) {
 	}
 }
 
+func TestSendDocumentChangedDuringDialog(t *testing.T) {
+	api := newFakeBot(t)
+	dir := setupDir(t, group)
+	report := writeFile(t, filepath.Join(t.TempDir(), "log.txt"), "first lines")
+	call := connectWith(t, dir, api.srv.URL, &mcp.ClientOptions{ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		writeFile(t, report, "short")
+		return &mcp.ElicitResult{Action: "accept"}, nil
+	}}, "2025-11-25")
+	res := call("send_document", map[string]any{"chat": "-2", "path": report})
+	if !res.IsError || !strings.Contains(text(res), "changed while the user looked") {
+		t.Fatalf("%v %q", res.IsError, text(res))
+	}
+	if sent := api.sentDocs(); len(sent) != 0 {
+		t.Fatalf("sent %q", sent)
+	}
+}
+
 func TestSendDocumentRefused(t *testing.T) {
 	api := newFakeBot(t)
 	dir := setupDir(t, group)

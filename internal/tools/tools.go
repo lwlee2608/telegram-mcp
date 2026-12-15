@@ -189,6 +189,9 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 			if pending != nil || err != nil {
 				return pending, SendMessageOutput{}, err
 			}
+			if now, err := f.Stat(); err != nil || now.Size() != fi.Size() || !now.ModTime().Equal(fi.ModTime()) {
+				return nil, SendMessageOutput{}, fmt.Errorf("nothing was sent: %s changed while the user looked at the dialog; send it again", in.Path)
+			}
 		}
 		client := telegram.NewClient(token, baseURL)
 		body := func() *io.SectionReader { return io.NewSectionReader(f, 0, fi.Size()) }
