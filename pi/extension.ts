@@ -22,7 +22,7 @@ function onlyAllowedChat(): Chat | undefined {
 export default function (pi: ExtensionAPI) {
 	pi.registerMcpServer("telegram", {
 		command: fileURLToPath(new URL("../scripts/telegram-mcp", import.meta.url)),
-		description: "Post, read, and react to messages in the user's Telegram channel or group",
+		description: "Post, read, and react to messages in the user's Telegram channel or group, and download their files",
 	});
 
 	// Pi runs tools without approval; posts and reactions are public, so ask for each.

@@ -27,11 +27,12 @@ const (
 var ErrBusy = errors.New("another telegram-mcp process is reading the bot's updates")
 
 type Message struct {
-	ChatID int64  `json:"-"`
-	ID     int64  `json:"id"`
-	Date   int64  `json:"date"`
-	From   string `json:"from,omitempty"`
-	Text   string `json:"text"`
+	ChatID int64          `json:"-"`
+	ID     int64          `json:"id"`
+	Date   int64          `json:"date"`
+	From   string         `json:"from,omitempty"`
+	Text   string         `json:"text"`
+	File   *telegram.File `json:"file,omitempty"`
 	// Sent in a group before its upgrade; the supergroup reuses its id.
 	Old bool `json:"old,omitempty"`
 }
@@ -139,7 +140,7 @@ func (s Store) add(d *data, updates []telegram.Update, allowed func(int64) bool)
 			}
 		}
 		if text := m.Content(); text != "" && allowed(m.Chat.ID) {
-			d.put(m.Chat.ID, Message{ID: m.MessageID, Date: m.Date, From: m.Sender(), Text: text})
+			d.put(m.Chat.ID, Message{ID: m.MessageID, Date: m.Date, From: m.Sender(), Text: text, File: m.File})
 		}
 	}
 }
@@ -191,6 +192,20 @@ func (s Store) Messages(chats []int64, count int) ([]Message, error) {
 		return cmp.Or(cmp.Compare(a.Date, b.Date), cmp.Compare(a.ChatID, b.ChatID), cmp.Compare(a.ID, b.ID))
 	})
 	return last(all, count), nil
+}
+
+func (s Store) Message(chat, id int64) (Message, bool, error) {
+	d, err := s.load()
+	if err != nil {
+		return Message{}, false, err
+	}
+	for _, m := range d.Chats[chat] {
+		if m.ID == id && !m.Old {
+			m.ChatID = chat
+			return m, true, nil
+		}
+	}
+	return Message{}, false, nil
 }
 
 // OldOnly reports whether id in chat names only messages from before the

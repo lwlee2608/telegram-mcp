@@ -37,10 +37,13 @@ type fakeBot struct {
 	migrated map[int64]int64
 	reacts   []string
 	replies  []string
+	raw      map[int64]json.RawMessage
+	files    map[string][]byte
+	getFiles int
 }
 
 func newFakeBot(t *testing.T) *fakeBot {
-	f := &fakeBot{batch: 100, clock: 1_700_000_000, migrated: map[int64]int64{}}
+	f := &fakeBot{batch: 100, clock: 1_700_000_000, migrated: map[int64]int64{}, raw: map[int64]json.RawMessage{}, files: map[string][]byte{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -83,6 +86,17 @@ func (f *fakeBot) pending() int {
 }
 
 func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
+	if path, ok := strings.CutPrefix(r.URL.Path, "/file/bot"+token+"/"); ok {
+		f.mu.Lock()
+		data, ok := f.files[path]
+		f.mu.Unlock()
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write(data)
+		return
+	}
 	var p struct {
 		Offset    int64
 		Timeout   int
@@ -91,6 +105,7 @@ func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
 		MessageID int64 `json:"message_id"`
 		Reaction  json.RawMessage
 		Reply     json.RawMessage `json:"reply_parameters"`
+		FileID    string          `json:"file_id"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&p)
 	chat, _ := strconv.ParseInt(strings.Trim(string(p.ChatID), `"`), 10, 64)
@@ -130,6 +145,11 @@ func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		f.mu.Unlock()
 		reply(true)
+	case "getFile":
+		f.getFiles++
+		size := len(f.files[p.FileID])
+		f.mu.Unlock()
+		reply(telegram.File{ID: p.FileID, Path: p.FileID, Size: int64(size)})
 	case "getUpdates":
 		if f.polling || f.conflict {
 			f.mu.Unlock()
@@ -149,8 +169,15 @@ func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(2 * time.Millisecond)
 		f.mu.Lock()
 		f.polling = false
+		out := make([]any, len(batch))
+		for i, u := range batch {
+			out[i] = u
+			if raw, ok := f.raw[u.UpdateID]; ok {
+				out[i] = raw
+			}
+		}
 		f.mu.Unlock()
-		reply(batch)
+		reply(out)
 	default:
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusNotFound)

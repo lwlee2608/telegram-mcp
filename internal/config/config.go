@@ -46,6 +46,17 @@ func Dir() (string, error) {
 	return filepath.Join(home, ".config", "telegram-mcp"), nil
 }
 
+func CacheDir() (string, error) {
+	if dir := os.Getenv("XDG_CACHE_HOME"); dir != "" {
+		return filepath.Join(dir, "telegram-mcp"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".cache", "telegram-mcp"), nil
+}
+
 func Load(dir string) (Config, error) {
 	var cfg Config
 	data, err := os.ReadFile(filepath.Join(dir, fileName))
