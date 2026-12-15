@@ -18,13 +18,17 @@ import (
 const token = "123456:AAH-abcdefghijklmnopqrstuvwxyz_0123"
 
 func connect(t *testing.T, dir, baseURL string) func(tool string, args map[string]any) *mcp.CallToolResult {
+	return connectWith(t, dir, baseURL, nil, "")
+}
+
+func connectWith(t *testing.T, dir, baseURL string, opts *mcp.ClientOptions, version string) func(tool string, args map[string]any) *mcp.CallToolResult {
 	t.Helper()
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()
 	if _, err := NewServer(dir, baseURL, "test").Connect(ctx, st, nil); err != nil {
 		t.Fatal(err)
 	}
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, ct, nil)
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, opts).Connect(ctx, ct, &mcp.ClientSessionOptions{ProtocolVersion: version})
 	if err != nil {
 		t.Fatal(err)
 	}

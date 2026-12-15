@@ -1,7 +1,7 @@
 {
   "name": "telegram-mcp",
   "private": true,
-  "description": "Post, read, and react to messages in your Telegram channel or group, and download their files, through your own bot.",
+  "description": "Post messages and files, read, and react to messages in your Telegram channel or group, and download their files, through your own bot.",
   "type": "module",
   "keywords": ["pi-package"],
   "pi": {
