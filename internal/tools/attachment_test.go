@@ -83,6 +83,24 @@ func TestGetAttachmentDownloadsDocumentAndPhoto(t *testing.T) {
 	}
 }
 
+func TestSafeName(t *testing.T) {
+	long := strings.Repeat("é", 150) + ".pdf"
+	for in, want := range map[string]string{
+		"../../evil/report.pdf": "report.pdf",
+		`C:\x\a b.txt`:          "a b.txt",
+		"$(curl x|sh).pdf":      "__curl x_sh_.pdf",
+		"`id`\n\"q\".pdf":       "_id___q_.pdf",
+		"..":                    "",
+		".hidden":               "hidden",
+		"报告.pdf":                "报告.pdf",
+		long:                    strings.Repeat("é", 98) + ".pdf",
+	} {
+		if got := safeName(in); got != want {
+			t.Errorf("safeName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestGetAttachmentErrors(t *testing.T) {
 	api := newFakeBot(t)
 	dir := setupDir(t, group)

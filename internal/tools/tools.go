@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -26,6 +28,7 @@ const (
 	defaultCount = 50
 	maxCount     = 500
 	pollLockWait = 3 * time.Second
+	maxNameBytes = 200
 )
 
 type SendMessageInput struct {
@@ -306,11 +309,28 @@ func noFile(m store.Message) error {
 	return fmt.Errorf("message %d has no file to download", m.ID)
 }
 
-// file_name comes from the sender, so keep only its last path element.
+// file_name comes from the sender, and the agent may put the path in a shell
+// command, so keep only letters, digits, space, dot, dash and underscore.
 func safeName(name string) string {
 	name = filepath.Base(strings.ReplaceAll(name, "\\", "/"))
-	if name == "." || name == ".." || name == "/" {
-		return ""
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(" ._-", r) {
+			return r
+		}
+		return '_'
+	}, name)
+	name = strings.Trim(name, ". ")
+	if len(name) > maxNameBytes {
+		ext := filepath.Ext(name)
+		if len(ext) > 16 {
+			ext = ""
+		}
+		stem := name[:len(name)-len(ext)]
+		for len(stem)+len(ext) > maxNameBytes {
+			_, size := utf8.DecodeLastRuneInString(stem)
+			stem = stem[:len(stem)-size]
+		}
+		name = stem + ext
 	}
 	return name
 }
