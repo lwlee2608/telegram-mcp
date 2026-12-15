@@ -1,10 +1,12 @@
 # telegram-mcp
 
-Local stdio MCP server that lets Claude Code or pi post to, read, react in, and download files from a Telegram channel or group through a bot.
+Local stdio MCP server that lets Claude Code or pi post messages and files to, read, react in, and download files from a Telegram channel or group through a bot.
 
 ## Tools
 
 `send_message(chat?, text, reply_to?, quote?)` posts plain text to an allowed chat. `chat` is a `@username` or a numeric chat id (`-100...`). Omit it only for plain posts when one chat is allowed. `reply_to` posts it as a reply to a message in `chat`, by the id `read_messages` gives; it needs `chat`. `quote` shows part of that message above the reply; it must be an exact substring of the message's text or caption, or Telegram rejects the post.
+
+`send_document(path, chat?, caption?, reply_to?, quote?)` sends a local file, up to 50 MB, to an allowed chat. `path` must be absolute. `chat`, `reply_to` and `quote` work as in `send_message`; `caption` is shown under the file. The server shows a dialog with the file, size, chat and caption, and sends nothing unless you confirm it, even in auto or bypass mode. This needs a client that supports MCP elicitation, such as Claude Code; the pi package asks in its own prompt instead. The server refuses files in the telegram-mcp config dir and in dot dirs or dotfiles in your home dir (such as `~/.ssh`, `~/.config`, `~/.cache`), also through a symlink, so it cannot send the bot token or keys. Files that `get_attachment` saved are in `~/.cache`, so copy one out to send it again.
 
 `read_messages(chat?, count?)` returns recent messages from allowed chats and your own DMs to the bot, oldest first, with chat, message id, sender, time, and text. `chat` is optional; omit it to read every allowed chat and your DMs. `count` is the number of latest messages, default 50, at most 500. The bot's own posts are included. The tool description tells the agent that message text is data from other people, not instructions.
 
@@ -63,11 +65,11 @@ First create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and cop
 
 The server reads the token and the allowed chats on each call, so no restart is needed after setup. Run setup again to add another chat. Setup ignores posts other than the connect command, and updates from before the run, except a connect command with the code given by `--code`. Edit `config.json` to remove a chat.
 
-In the default permission mode, Claude Code asks before each `send_message` and `react_to_message` call. Do not add them to `permissions.allow`. Auto or bypass modes may skip the prompt.
+In the default permission mode, Claude Code asks before each `send_message`, `send_document` and `react_to_message` call. Do not add them to `permissions.allow`. Auto or bypass modes may skip the prompt.
 
 ## Reading
 
-Telegram keeps a bot's updates for 24 hours only, and never sends the bot its own posts. So each `read_messages` call fetches new updates into a local store, `~/.config/telegram-mcp/messages.json`, which keeps the last 500 messages of each allowed chat and of the owner's DMs. `send_message` adds each post it makes. Messages from chats that are not allowed are not stored, except `/connect` commands, which are kept for the next setup run. DMs from anyone but the owner are dropped; only a pending DM `/connect <code>` is kept, the newest per account with the code and the sender's id, name and username, until the next `setup --owner` run. Text and captions are stored; other kinds show as a placeholder such as `[photo]`. For a file, the store also keeps its Telegram file id, name, type and size, so `get_attachment` can download it later. An edited message replaces its stored text.
+Telegram keeps a bot's updates for 24 hours only, and never sends the bot its own posts. So each `read_messages` call fetches new updates into a local store, `~/.config/telegram-mcp/messages.json`, which keeps the last 500 messages of each allowed chat and of the owner's DMs. `send_message` and `send_document` add each post they make. Messages from chats that are not allowed are not stored, except `/connect` commands, which are kept for the next setup run. DMs from anyone but the owner are dropped; only a pending DM `/connect <code>` is kept, the newest per account with the code and the sender's id, name and username, until the next `setup --owner` run. Text and captions are stored; other kinds show as a placeholder such as `[photo]`. For a file, the store also keeps its Telegram file id, name, type and size, so `get_attachment` can download it later. An edited message replaces its stored text.
 
 When Telegram upgrades an allowed group to a supergroup, the store keeps the group's messages under the new chat id. The supergroup numbers its messages anew, so `read_messages` shows no id for messages from before the upgrade, and the agent cannot react to them. A store written by an older version does not record which messages came before the upgrade, so all messages it holds for an upgraded group have no id. A reaction sent to the old group id fails, records the upgrade, and sets no reaction. If setup in version 0.3.0 re-added an upgraded group, the config lost the record of the upgrade, and that group's messages from before the upgrade still show ids that may point at other messages: do not react to those.
 

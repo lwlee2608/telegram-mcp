@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,7 +18,9 @@ import (
 const (
 	DefaultBaseURL  = "https://api.telegram.org"
 	MaxDownload     = 20 << 20
+	MaxUpload       = 50 << 20
 	downloadTimeout = 2 * time.Minute
+	uploadTimeout   = 5 * time.Minute
 )
 
 type Client struct {
@@ -252,6 +255,54 @@ func (c *Client) SendMessage(ctx context.Context, chat, text string, reply *Repl
 	return msg, err
 }
 
+// The body streams from r, so a retry needs a fresh reader.
+func (c *Client) SendDocument(ctx context.Context, chat, name string, r io.Reader, caption string, reply *ReplyParameters) (Message, error) {
+	pr, pw := io.Pipe()
+	form := multipart.NewWriter(pw)
+	go func() {
+		pw.CloseWithError(writeForm(form, chat, name, r, caption, reply))
+	}()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/bot"+c.token+"/sendDocument", pr)
+	if err != nil {
+		_ = pr.Close()
+		return Message{}, c.redact(err)
+	}
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	client := *c.http
+	client.Timeout = uploadTimeout
+	var msg Message
+	err = c.do(&client, req, "sendDocument", &msg)
+	_ = pr.Close()
+	return msg, err
+}
+
+func writeForm(form *multipart.Writer, chat, name string, r io.Reader, caption string, reply *ReplyParameters) error {
+	fields := map[string]string{"chat_id": chat, "caption": caption}
+	if reply != nil {
+		data, err := json.Marshal(reply)
+		if err != nil {
+			return err
+		}
+		fields["reply_parameters"] = string(data)
+	}
+	for k, v := range fields {
+		if v == "" {
+			continue
+		}
+		if err := form.WriteField(k, v); err != nil {
+			return err
+		}
+	}
+	part, err := form.CreateFormFile("document", name)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(part, r); err != nil {
+		return err
+	}
+	return form.Close()
+}
+
 type Reaction struct {
 	Type  string `json:"type"`
 	Emoji string `json:"emoji"`
@@ -342,8 +393,11 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 		return c.redact(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	return c.do(c.http, req, method, result)
+}
 
-	resp, err := c.http.Do(req)
+func (c *Client) do(client *http.Client, req *http.Request, method string, result any) error {
+	resp, err := client.Do(req)
 	if err != nil {
 		return c.redact(err)
 	}

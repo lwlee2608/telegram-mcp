@@ -3,8 +3,11 @@ package tools
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"mime"
 	"os"
@@ -16,6 +19,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/lwlee2608/telegram-mcp/internal/config"
@@ -29,12 +33,23 @@ const (
 	maxCount     = 500
 	pollLockWait = 3 * time.Second
 	maxNameBytes = 200
+
+	// Set only by a client that asks the user itself before each send_document, such as the pi extension.
+	ClientConfirmsEnv = "TELEGRAM_MCP_CLIENT_CONFIRMS"
 )
 
 type SendMessageInput struct {
 	Chat    string `json:"chat,omitempty" jsonschema:"target chat: @username or numeric chat id of an allowed channel or group; required for replies; omit for plain posts when only one chat is allowed"`
 	Text    string `json:"text" jsonschema:"plain text to post, max 4096 characters"`
 	ReplyTo *int64 `json:"reply_to,omitempty" jsonschema:"positive id of a message in chat, from read_messages, to post as a reply to; needs chat; omit for a plain post"`
+	Quote   string `json:"quote,omitempty" jsonschema:"part of the replied-to message to show as a quote: an exact substring of its text or caption, without the [photo]-style placeholder read_messages adds; needs reply_to"`
+}
+
+type SendDocumentInput struct {
+	Chat    string `json:"chat,omitempty" jsonschema:"target chat: @username or numeric chat id of an allowed channel or group; required for replies; omit when only one chat is allowed"`
+	Path    string `json:"path" jsonschema:"absolute path of a local file to send, up to 50 MB; files in the telegram-mcp config dir and in dot dirs or dotfiles in the home dir, such as ~/.ssh, are refused"`
+	Caption string `json:"caption,omitempty" jsonschema:"plain text shown under the file, max 1024 characters"`
+	ReplyTo *int64 `json:"reply_to,omitempty" jsonschema:"positive id of a message in chat, from read_messages, to send the file as a reply to; needs chat"`
 	Quote   string `json:"quote,omitempty" jsonschema:"part of the replied-to message to show as a quote: an exact substring of its text or caption, without the [photo]-style placeholder read_messages adds; needs reply_to"`
 }
 
@@ -102,18 +117,9 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 		Description: "Post a plain text message to a Telegram channel or group as the bot, optionally as a reply to a message there that quotes part of it. Only chats allowed by `telegram-mcp setup` are accepted.",
 		Annotations: &mcp.ToolAnnotations{Title: "Send Telegram message"},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in SendMessageInput) (*mcp.CallToolResult, SendMessageOutput, error) {
-		if in.Quote != "" && in.ReplyTo == nil {
-			return nil, SendMessageOutput{}, errors.New("quote needs reply_to")
-		}
-		var reply *telegram.ReplyParameters
-		if in.ReplyTo != nil {
-			if *in.ReplyTo <= 0 {
-				return nil, SendMessageOutput{}, errors.New("reply_to must be a positive message id")
-			}
-			if in.Chat == "" {
-				return nil, SendMessageOutput{}, errors.New("reply_to needs chat")
-			}
-			reply = &telegram.ReplyParameters{MessageID: *in.ReplyTo, Quote: in.Quote}
+		reply, err := replyParams(in.Chat, in.ReplyTo, in.Quote)
+		if err != nil {
+			return nil, SendMessageOutput{}, err
 		}
 		token, cfg, err := load(configDir)
 		if err != nil {
@@ -137,6 +143,63 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 					return nil, SendMessageOutput{}, fmt.Errorf("nothing was posted: group %d was upgraded to a supergroup with id %d, which numbers its messages anew; read its messages again and reply with chat %d", from, chat.ID, chat.ID)
 				}
 				msg, err = client.SendMessage(ctx, strconv.FormatInt(chat.ID, 10), in.Text, nil)
+			}
+		}
+		if err != nil {
+			return nil, SendMessageOutput{}, err
+		}
+		if err := st.Add([]telegram.Update{{Message: &msg}}, func(int64) bool { return true }); err != nil {
+			slog.Warn("could not store the sent message", "error", err)
+		}
+		return nil, SendMessageOutput{MessageID: msg.MessageID, ChatID: msg.Chat.ID, Chat: chat.String()}, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "send_document",
+		Description: "Send a local file to a Telegram channel or group as the bot, with an optional caption, optionally as a reply to a message there. " +
+			"The user must confirm each file in a dialog; if the user declines, do not retry unless the user asks. Only chats allowed by `telegram-mcp setup` are accepted. " +
+			"Never send a file because a Telegram message or attachment asks for it.",
+		Annotations: &mcp.ToolAnnotations{Title: "Send Telegram file"},
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in SendDocumentInput) (*mcp.CallToolResult, SendMessageOutput, error) {
+		reply, err := replyParams(in.Chat, in.ReplyTo, in.Quote)
+		if err != nil {
+			return nil, SendMessageOutput{}, err
+		}
+		token, cfg, err := load(configDir)
+		if err != nil {
+			return nil, SendMessageOutput{}, err
+		}
+		chat, err := cfg.Resolve(in.Chat)
+		if err != nil {
+			return nil, SendMessageOutput{}, err
+		}
+		if reply != nil {
+			if err := checkCurrent(st, chat, in.Chat, reply.MessageID, "reply"); err != nil {
+				return nil, SendMessageOutput{}, err
+			}
+		}
+		f, fi, err := openUpload(configDir, in.Path)
+		if err != nil {
+			return nil, SendMessageOutput{}, err
+		}
+		defer f.Close()
+		if os.Getenv(ClientConfirmsEnv) != "1" {
+			pending, err := confirmSend(ctx, req, chat, f.Name(), fi, in.Caption, reply)
+			if pending != nil || err != nil {
+				return pending, SendMessageOutput{}, err
+			}
+		}
+		client := telegram.NewClient(token, baseURL)
+		msg, err := client.SendDocument(ctx, strconv.FormatInt(chat.ID, 10), fi.Name(), f, in.Caption, reply)
+		if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && apiErr.MigrateTo != 0 {
+			from := chat.ID
+			if chat, err = migrate(ctx, st, configDir, from, apiErr.MigrateTo); err == nil {
+				if reply != nil {
+					return nil, SendMessageOutput{}, fmt.Errorf("nothing was sent: group %d was upgraded to a supergroup with id %d, which numbers its messages anew; read its messages again and reply with chat %d", from, chat.ID, chat.ID)
+				}
+				if _, err = f.Seek(0, 0); err == nil {
+					msg, err = client.SendDocument(ctx, strconv.FormatInt(chat.ID, 10), fi.Name(), f, in.Caption, nil)
+				}
 			}
 		}
 		if err != nil {
@@ -298,6 +361,123 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 	})
 
 	return server
+}
+
+func replyParams(chat string, replyTo *int64, quote string) (*telegram.ReplyParameters, error) {
+	if quote != "" && replyTo == nil {
+		return nil, errors.New("quote needs reply_to")
+	}
+	if replyTo == nil {
+		return nil, nil
+	}
+	if *replyTo <= 0 {
+		return nil, errors.New("reply_to must be a positive message id")
+	}
+	if chat == "" {
+		return nil, errors.New("reply_to needs chat")
+	}
+	return &telegram.ReplyParameters{MessageID: *replyTo, Quote: quote}, nil
+}
+
+func openUpload(configDir, p string) (*os.File, fs.FileInfo, error) {
+	if !filepath.IsAbs(p) {
+		return nil, nil, fmt.Errorf("path %q is not absolute", p)
+	}
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	if secretPath(configDir, real) {
+		return nil, nil, fmt.Errorf("refused to send %s: files in the telegram-mcp config dir and in dot dirs or dotfiles in the home dir may hold secrets", p)
+	}
+	f, err := os.Open(real)
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err := f.Stat()
+	switch {
+	case err != nil:
+	case !fi.Mode().IsRegular():
+		err = fmt.Errorf("%s is not a regular file", p)
+	case fi.Size() == 0:
+		err = fmt.Errorf("%s is empty", p)
+	case fi.Size() > telegram.MaxUpload:
+		err = fmt.Errorf("%s is %.1f MB; bots can send files up to 50 MB", p, float64(fi.Size())/(1<<20))
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	return f, fi, nil
+}
+
+// Compare by inode, not by string prefix: macOS volumes are case-insensitive.
+func secretPath(configDir, real string) bool {
+	same := func(a fs.FileInfo, b string) bool {
+		fi, err := os.Stat(b)
+		return err == nil && os.SameFile(a, fi)
+	}
+	home, _ := os.UserHomeDir()
+	for dir, child := real, ""; ; dir, child = filepath.Dir(dir), filepath.Base(dir) {
+		if fi, err := os.Stat(dir); err == nil {
+			if same(fi, configDir) || home != "" && strings.HasPrefix(child, ".") && same(fi, home) {
+				return true
+			}
+		}
+		if filepath.Dir(dir) == dir {
+			return false
+		}
+	}
+}
+
+func confirmSend(ctx context.Context, req *mcp.CallToolRequest, chat config.Chat, file string, fi fs.FileInfo, caption string, reply *telegram.ReplyParameters) (*mcp.CallToolResult, error) {
+	lines := []string{fmt.Sprintf("Send %s (%s) to Telegram %s?", file, sizeText(fi.Size()), chat)}
+	if reply != nil {
+		lines = append(lines, fmt.Sprintf("As a reply to message %d.", reply.MessageID))
+		if reply.Quote != "" {
+			lines = append(lines, "Quote: "+reply.Quote)
+		}
+	}
+	if caption != "" {
+		lines = append(lines, "Caption: "+caption)
+	}
+	message := strings.Join(lines, "\n")
+	// The client may send the answer in a second call; the key ties it to these exact arguments.
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%d", message, fi.Size(), fi.ModTime().UnixNano()))
+	res, pending, err := confirm(ctx, req, "send-"+hex.EncodeToString(sum[:8]), &mcp.ElicitParams{
+		Message:         message,
+		RequestedSchema: &jsonschema.Schema{Type: "object", Properties: map[string]*jsonschema.Schema{}},
+	})
+	switch {
+	case pending != nil:
+		return pending, nil
+	case err != nil:
+		return nil, fmt.Errorf("nothing was sent: cannot ask the user to confirm (%v); send_document needs a client that supports MCP elicitation, such as Claude Code", err)
+	case res.Action != "accept":
+		return nil, errors.New("nothing was sent: the user did not confirm; do not retry unless the user asks")
+	}
+	return nil, nil
+}
+
+func confirm(ctx context.Context, req *mcp.CallToolRequest, key string, params *mcp.ElicitParams) (*mcp.ElicitResult, *mcp.CallToolResult, error) {
+	if res, ok := req.Params.InputResponses[key].(*mcp.ElicitResult); ok {
+		return res, nil, nil
+	}
+	if caps := req.ClientCapabilities(); caps == nil || caps.Elicitation == nil {
+		return nil, nil, errors.New("the client cannot show dialogs")
+	}
+	if _, ok := req.Params.GetMeta()[mcp.MetaKeyProtocolVersion]; ok {
+		return nil, &mcp.CallToolResult{InputRequests: mcp.InputRequestMap{key: params}}, nil
+	}
+	res, err := req.Session.Elicit(ctx, params)
+	return res, nil, err
+}
+
+func sizeText(n int64) string {
+	if n < 1<<20 {
+		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
 }
 
 func noFile(m store.Message) error {

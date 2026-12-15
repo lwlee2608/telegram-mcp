@@ -40,6 +40,7 @@ type fakeBot struct {
 	raw      map[int64]json.RawMessage
 	files    map[string][]byte
 	getFiles int
+	sent     []string
 }
 
 func newFakeBot(t *testing.T) *fakeBot {
@@ -95,6 +96,10 @@ func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = w.Write(data)
+		return
+	}
+	if filepath.Base(r.URL.Path) == "sendDocument" {
+		f.sendDocument(w, r)
 		return
 	}
 	var p struct {
