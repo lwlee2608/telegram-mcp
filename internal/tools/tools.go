@@ -310,11 +310,11 @@ func noFile(m store.Message) error {
 }
 
 // file_name comes from the sender, and the agent may put the path in a shell
-// command, so keep only letters, digits, space, dot, dash and underscore.
+// command, so keep only letters, marks, digits, space, dot, dash and underscore.
 func safeName(name string) string {
 	name = filepath.Base(strings.ReplaceAll(name, "\\", "/"))
 	name = strings.Map(func(r rune) rune {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(" ._-", r) {
+		if unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsDigit(r) || strings.ContainsRune(" ._-", r) {
 			return r
 		}
 		return '_'

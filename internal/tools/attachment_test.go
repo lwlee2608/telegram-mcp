@@ -93,7 +93,9 @@ func TestSafeName(t *testing.T) {
 		"..":                    "",
 		".hidden":               "hidden",
 		"报告.pdf":                "报告.pdf",
-		long:                    strings.Repeat("é", 98) + ".pdf",
+		"हिंदी रिपोर्ट.pdf":      "हिंदी रिपोर्ट.pdf",
+		"re\u0301sume\u0301.pdf": "re\u0301sume\u0301.pdf",
+		long:                     strings.Repeat("é", 98) + ".pdf",
 	} {
 		if got := safeName(in); got != want {
 			t.Errorf("safeName(%q) = %q, want %q", in, got, want)
