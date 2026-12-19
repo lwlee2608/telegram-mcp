@@ -131,6 +131,16 @@ func TestInvalidEditsCallNothing(t *testing.T) {
 			t.Fatalf("accepted %v", args)
 		}
 	}
+	for _, bad := range []string{"```go\na()\n```\nmiddle\n```go\nb()\n```", "  ```\nx\n  ```"} {
+		args := map[string]any{"text": bad, "code_blocks": true}
+		if res := call("send_message", args); !res.IsError || !strings.Contains(text(res), "line 1") {
+			t.Fatalf("malformed fences: %s", text(res))
+		}
+		args["chat"], args["message_id"] = "-2", 1
+		if res := call("edit_message", args); !res.IsError || !strings.Contains(text(res), "line 1") {
+			t.Fatalf("malformed fences: %s", text(res))
+		}
+	}
 	if res := call("send_message", map[string]any{"text": "```\n```", "code_blocks": true}); !res.IsError {
 		t.Fatal("accepted an empty block")
 	}

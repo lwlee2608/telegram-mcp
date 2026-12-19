@@ -2,6 +2,7 @@ package tools
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf16"
 
@@ -16,7 +17,12 @@ func messageText(text string, codeBlocks bool) (string, []telegram.MessageEntity
 	var entities []telegram.MessageEntity
 	// Telegram counts UTF-16 code units, not bytes or runes.
 	offset, start := 0, -1
+	lineNumber := 0
 	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		lineNumber++
+		if line != "```" && strings.HasPrefix(strings.TrimSpace(line), "```") {
+			return "", nil, fmt.Errorf("invalid code fence on line %d: use exactly three backticks without spaces or a language tag", lineNumber)
+		}
 		if line == "```" {
 			if start < 0 {
 				start = offset
