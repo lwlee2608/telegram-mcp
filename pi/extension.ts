@@ -11,6 +11,13 @@ const documentTool = "mcp__telegram__send_document";
 
 type Chat = { id: number; title?: string; username?: string };
 
+// Never let message text or a chat or file name control the approval dialog.
+function preview(value: string, multiline = false): string {
+	return value.replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu, (ch) =>
+		multiline && ch === "\n" ? ch : "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
+	);
+}
+
 function onlyAllowedChat(): Chat | undefined {
 	const dir = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
 	try {
@@ -37,14 +44,14 @@ export default function (pi: ExtensionAPI) {
 				return { block: true, reason: "A Telegram edit needs a chat and a positive message ID." };
 			}
 			const title = `Replace Telegram message ${input.message_id} in ${input.chat}${input.code_blocks ? " (code blocks)" : ""}?`;
-			const ok = ctx.hasUI && (await ctx.ui.confirm(title, input.text ?? ""));
+			const ok = ctx.hasUI && (await ctx.ui.confirm(preview(title), preview(input.text ?? "", true)));
 			if (!ok) return { block: true, reason: "The user did not approve this Telegram edit." };
 			return;
 		}
 		if (event.toolName === reactTool) {
 			const input = event.input as { chat?: string; message_id?: number; emoji?: string };
 			const what = input.emoji ? `React ${input.emoji} to` : "Remove the bot's reaction from";
-			const ok = ctx.hasUI && (await ctx.ui.confirm(`${what} Telegram message ${input.message_id ?? ""} in ${input.chat ?? ""}?`, ""));
+			const ok = ctx.hasUI && (await ctx.ui.confirm(preview(`${what} Telegram message ${input.message_id ?? ""} in ${input.chat ?? ""}?`), ""));
 			if (!ok) return { block: true, reason: "The user did not approve this Telegram reaction." };
 			return;
 		}
@@ -80,7 +87,7 @@ export default function (pi: ExtensionAPI) {
 			}
 		}
 		const title = [`${what} to Telegram`, target, reply, input.code_blocks ? "(code blocks)" : ""].filter(Boolean).join(" ") + "?";
-		const ok = ctx.hasUI && (await ctx.ui.confirm(title, quote + ((file ? input.caption : input.text) ?? "")));
+		const ok = ctx.hasUI && (await ctx.ui.confirm(preview(title), preview(quote + ((file ? input.caption : input.text) ?? ""), true)));
 		if (!ok) return { block: true, reason: "The user did not approve this Telegram post." };
 	});
 }
