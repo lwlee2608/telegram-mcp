@@ -121,6 +121,38 @@ func TestStoreDedupesAndAppliesEdits(t *testing.T) {
 	}
 }
 
+func TestStoreKeepsNewestChannelEditAndAuthorship(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	post := telegram.Message{Chat: telegram.Chat{ID: -1, Type: "channel"}, MessageID: 7, Date: 100, Text: "initial"}
+	update := func(date int64, text string) {
+		u := post
+		u.EditDate, u.Text = date, text
+		if err := s.Add([]telegram.Update{{EditedChannelPost: &u}}, allowAll); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		m, ok, err := s.Message(-1, 7)
+		if err != nil || !ok || m.Text != want || m.SentBy != 123 {
+			t.Fatalf("want %q from bot 123, got %+v, %v", want, m, err)
+		}
+	}
+	update(110, "first edit")
+	if err := s.AddSent(post, 123); err != nil {
+		t.Fatal(err)
+	}
+	check("first edit")
+	post.EditDate, post.Text = 130, "bot edit"
+	if err := s.AddSent(post, 123); err != nil {
+		t.Fatal(err)
+	}
+	update(120, "delayed edit")
+	check("bot edit")
+	update(140, "latest edit")
+	check("latest edit")
+}
+
 func TestStoreSkipsChatsNotAllowedButKeepsConnectsIncludingDM(t *testing.T) {
 	s := Store{Dir: t.TempDir(), Bot: "news_bot"}
 	dm, other := privateMsg(5, 3, "/connect 424242"), privateMsg(6, 4, "hi bot")

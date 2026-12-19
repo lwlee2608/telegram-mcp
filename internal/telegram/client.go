@@ -120,6 +120,7 @@ func ValidCode(code string) bool {
 type Message struct {
 	MessageID       int64  `json:"message_id"`
 	Date            int64  `json:"date,omitempty"`
+	EditDate        int64  `json:"edit_date,omitempty"`
 	Chat            Chat   `json:"chat"`
 	From            *User  `json:"from,omitempty"`
 	SenderChat      *Chat  `json:"sender_chat,omitempty"`
