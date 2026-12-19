@@ -173,7 +173,7 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 		// An old pi hook can reconnect to a newer binary without knowing about edits.
 		client := req.ClientInfo()
 		if (client != nil && client.Name == "pi" || os.Getenv(ClientConfirmsEnv) == "1") && os.Getenv(ClientConfirmsEditsEnv) != "1" {
-			return nil, SendMessageOutput{}, errors.New("nothing was edited: update the telegram-mcp pi package and reload pi to enable edit approval")
+			return nil, SendMessageOutput{}, errors.New("nothing was edited: remove any manual entry with `pi mcp remove telegram` (--local for a project entry), install or update the telegram-mcp pi package, and reload pi to enable edit approval")
 		}
 		if in.Chat == "" || in.MessageID <= 0 {
 			return nil, SendMessageOutput{}, errors.New("edit_message needs chat and a positive message_id")

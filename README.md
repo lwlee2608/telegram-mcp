@@ -58,7 +58,7 @@ go install github.com/lwlee2608/telegram-mcp/cmd/telegram-mcp@latest
 telegram-mcp setup
 ```
 
-`go install` puts the binary in `$(go env GOPATH)/bin`; make sure that directory is on your `PATH`. Setup registers the server with `claude mcp add -s user telegram` (skip with `--no-register`); restart Claude Code, then run `/mcp` to check. For pi, run `pi mcp add telegram -- telegram-mcp`; that entry has no approval prompt, so `edit_message` is blocked. For edits, use the pi package instead of the manual entry and restart pi.
+`go install` puts the binary in `$(go env GOPATH)/bin`; make sure that directory is on your `PATH`. Setup registers the server with `claude mcp add -s user telegram` (skip with `--no-register`); restart Claude Code, then run `/mcp` to check. For pi, run `pi mcp add telegram -- telegram-mcp`; that entry has no approval prompt, so `edit_message` is blocked. A manual entry overrides the pi package. For edits, remove the entry with `pi mcp remove telegram` (add `--local` for a project entry), install the pi package, and restart pi.
 
 ## Setup
 
