@@ -114,6 +114,30 @@ func TestEditChannelRequiresThisBotAndReplacesStoredText(t *testing.T) {
 	}
 }
 
+func TestPiEditNeedsApprovalHook(t *testing.T) {
+	var calls atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		fmt.Fprint(w, `{"ok":true,"result":{"chat":{"id":-2},"message_id":7,"date":100,"text":"new"}}`)
+	}))
+	defer api.Close()
+	dir := setupDir(t, group)
+	args := map[string]any{"chat": "-2", "message_id": 7, "text": "new"}
+	t.Setenv(ClientConfirmsEditsEnv, "")
+	for _, tc := range []struct{ name, files string }{{"pi", ""}, {"pi", "1"}, {"legacy", "1"}} {
+		t.Setenv(ClientConfirmsEnv, tc.files)
+		res := connectClient(t, dir, api.URL, nil, "", tc.name)("edit_message", args)
+		if !res.IsError || !strings.Contains(text(res), "reload pi") || calls.Load() != 0 {
+			t.Fatalf("%+v: %s, calls %d", tc, text(res), calls.Load())
+		}
+	}
+	t.Setenv(ClientConfirmsEditsEnv, "1")
+	res := connectClient(t, dir, api.URL, nil, "", "pi")("edit_message", args)
+	if res.IsError || calls.Load() != 1 {
+		t.Fatalf("updated pi: %s, calls %d", text(res), calls.Load())
+	}
+}
+
 func TestInvalidEditsCallNothing(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Errorf("unexpected call: %s", r.URL.Path) }))
 	defer api.Close()

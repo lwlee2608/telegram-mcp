@@ -25,8 +25,8 @@ export default function (pi: ExtensionAPI) {
 	pi.registerMcpServer("telegram", {
 		command: fileURLToPath(new URL("../scripts/telegram-mcp", import.meta.url)),
 		description: "Post, edit, read, and react to messages in the user's Telegram channel or group, and send and download files",
-		// Pi shows no MCP dialogs, so the hook below asks before each send_document instead of the server.
-		env: { TELEGRAM_MCP_CLIENT_CONFIRMS: "1" },
+		// Older hooks only confirm files. Advertise edit approval separately.
+		env: { TELEGRAM_MCP_CLIENT_CONFIRMS: "1", TELEGRAM_MCP_CLIENT_CONFIRMS_EDITS: "1" },
 	});
 
 	// Pi runs tools without approval; posts, edits, and reactions are public, so ask for each.

@@ -36,7 +36,8 @@ const (
 	maxNameBytes = 200
 
 	// Set only by a client that asks the user itself before each send_document, such as the pi extension.
-	ClientConfirmsEnv = "TELEGRAM_MCP_CLIENT_CONFIRMS"
+	ClientConfirmsEnv      = "TELEGRAM_MCP_CLIENT_CONFIRMS"
+	ClientConfirmsEditsEnv = "TELEGRAM_MCP_CLIENT_CONFIRMS_EDITS"
 )
 
 type SendMessageInput struct {
@@ -168,7 +169,12 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 		Name:        "edit_message",
 		Description: "Replace the full text of a message the bot sent in an allowed Telegram group or channel, with optional code blocks. Channel posts must be on record as sent by this bot. Cannot edit file captions.",
 		Annotations: &mcp.ToolAnnotations{Title: "Edit Telegram message"},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in EditMessageInput) (*mcp.CallToolResult, SendMessageOutput, error) {
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in EditMessageInput) (*mcp.CallToolResult, SendMessageOutput, error) {
+		// An old pi hook can reconnect to a newer binary without knowing about edits.
+		client := req.ClientInfo()
+		if (client != nil && client.Name == "pi" || os.Getenv(ClientConfirmsEnv) == "1") && os.Getenv(ClientConfirmsEditsEnv) != "1" {
+			return nil, SendMessageOutput{}, errors.New("nothing was edited: update the telegram-mcp pi package and reload pi to enable edit approval")
+		}
 		if in.Chat == "" || in.MessageID <= 0 {
 			return nil, SendMessageOutput{}, errors.New("edit_message needs chat and a positive message_id")
 		}
