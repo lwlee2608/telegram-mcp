@@ -18,6 +18,11 @@ function preview(value: string, multiline = false): string {
 	);
 }
 
+// Keep the destination next to the choices even when the preview scrolls off screen.
+function approvalBody(title: string, body: string): string {
+	return preview(body, true) + "\n\n" + preview(title);
+}
+
 function onlyAllowedChat(): Chat | undefined {
 	const dir = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
 	try {
@@ -44,7 +49,7 @@ export default function (pi: ExtensionAPI) {
 				return { block: true, reason: "A Telegram edit needs a chat and a positive message ID." };
 			}
 			const title = `Replace Telegram message ${input.message_id} in ${input.chat}${input.code_blocks ? " (code blocks)" : ""}?`;
-			const ok = ctx.hasUI && (await ctx.ui.confirm(preview(title), preview(input.text ?? "", true)));
+			const ok = ctx.hasUI && (await ctx.ui.confirm(preview(title), approvalBody(title, input.text ?? "")));
 			if (!ok) return { block: true, reason: "The user did not approve this Telegram edit." };
 			return;
 		}
@@ -87,7 +92,7 @@ export default function (pi: ExtensionAPI) {
 			}
 		}
 		const title = [`${what} to Telegram`, target, reply, input.code_blocks ? "(code blocks)" : ""].filter(Boolean).join(" ") + "?";
-		const ok = ctx.hasUI && (await ctx.ui.confirm(preview(title), preview(quote + ((file ? input.caption : input.text) ?? ""), true)));
+		const ok = ctx.hasUI && (await ctx.ui.confirm(preview(title), approvalBody(title, quote + ((file ? input.caption : input.text) ?? ""))));
 		if (!ok) return { block: true, reason: "The user did not approve this Telegram post." };
 	});
 }

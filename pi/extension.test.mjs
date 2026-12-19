@@ -20,20 +20,23 @@ test("edits require approval of the chat, message id and replacement text", asyn
 	assert.equal((await hook(event, ctx)).block, true);
 	approved = true;
 	assert.equal(await hook(event, ctx), undefined);
-	assert.deepEqual(prompts, Array(2).fill(["Replace Telegram message 7 in -2 (code blocks)?", input.text]));
+	const title = "Replace Telegram message 7 in -2 (code blocks)?";
+	assert.deepEqual(prompts, Array(2).fill([title, input.text + "\n\n" + title]));
 });
 
 test("approval previews escape controls without changing the message", async () => {
 	let hook;
 	register({ registerMcpServer() {}, on(name, fn) { if (name === "tool_call") hook = fn; } });
-	const text = "A\n\x1b[8mB\rC\u202e";
+	const diagram = "A\n".repeat(30);
+	const text = diagram + "\x1b[8mB\rC\u202e";
 	for (const tool of ["edit_message", "send_message"]) {
 		const input = { chat: "-2", text };
 		if (tool === "edit_message") input.message_id = 7;
 		let preview;
 		const ctx = { hasUI: true, ui: { confirm(title, body) { preview = body; return true; } } };
 		await hook({ toolName: "mcp__telegram__" + tool, input }, ctx);
-		assert.equal(preview, "A\n\\u001b[8mB\\u000dC\\u202e");
+		const target = tool === "edit_message" ? "Replace Telegram message 7 in -2?" : "Post to Telegram -2?";
+		assert.equal(preview, diagram + "\\u001b[8mB\\u000dC\\u202e\n\n" + target);
 		assert.equal(input.text, text);
 	}
 });
