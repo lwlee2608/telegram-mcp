@@ -1,10 +1,25 @@
 # telegram-mcp
 
-Local stdio MCP server that lets Claude Code or pi post messages and files to, read, react in, and download files from a Telegram channel or group through a bot.
+Local stdio MCP server for Claude Code and pi. Use a bot to post, edit, read, and react to messages in a Telegram channel or group, and to send and download files.
 
 ## Tools
 
-`send_message(chat?, text, reply_to?, quote?)` posts plain text to an allowed chat. `chat` is a `@username` or a numeric chat id (`-100...`). Omit it only for plain posts when one chat is allowed. `reply_to` posts it as a reply to a message in `chat`, by the id `read_messages` gives; it needs `chat`. `quote` shows part of that message above the reply; it must be an exact substring of the message's text or caption, or Telegram rejects the post.
+`send_message(chat?, text, reply_to?, quote?, code_blocks?)` posts text to an allowed chat. `chat` is a `@username` or a numeric chat id (`-100...`). Omit it only for plain posts when one chat is allowed. `reply_to` posts it as a reply to a message in `chat`, by the id `read_messages` gives; it needs `chat`. `quote` shows part of that message above the reply; it must be an exact substring of the message's text or caption, or Telegram rejects the post.
+
+`edit_message(chat, message_id, text, code_blocks?)` replaces the full text of a message the bot sent in an allowed chat. Use the id from `send_message` or `read_messages`. It cannot edit file captions or DMs. In groups, Telegram checks that the bot sent the message. In channels, admins can edit other people's posts, so the server also requires a local record that this bot sent the post. Channel posts from older versions or outside the last 500 messages lack that record.
+
+Both tools send literal text by default. For monospace text, set `code_blocks` to `true` and put three backticks alone on a line before and after each block. The server removes the fences and marks each block as a Telegram `pre` entity. No Markdown or HTML escapes are needed, even for `_`, `*`, `<` or `>`. For example, to edit a message:
+
+```json
+{
+  "chat": "-1001234567890",
+  "message_id": 42,
+  "text": "Route A_B:\n```\nclient  ->  server\nclient  <-  server\n```\nDone.",
+  "code_blocks": true
+}
+```
+
+`read_messages` returns the text without fences. To keep a code block on the next edit, add the fences again and set `code_blocks` to `true`.
 
 `send_document(path, chat?, caption?, reply_to?, quote?)` sends a local file, up to 50 MB, to an allowed chat. `path` must be absolute. `chat`, `reply_to` and `quote` work as in `send_message`; `caption` is shown under the file. The server shows a dialog with the file, size, chat and caption, and sends nothing unless you confirm it, also in auto or bypass mode. This needs a client that supports MCP elicitation, such as Claude Code; the pi package asks in its own prompt instead. The server refuses files in the telegram-mcp config dir and in dot dirs or dotfiles in your home dir (such as `~/.ssh`, `~/.config`, `~/.cache`), also through a symlink, so a wrong path cannot send the bot token or SSH keys. A copy of a secret elsewhere, or a project `.env` file, is not blocked, so the dialog is the real check. Files that `get_attachment` saved are in `~/.cache`, so copy one out to send it again.
 
@@ -32,7 +47,7 @@ Use a bot that no other program runs. Telegram lets only one program read a bot'
 pi install git:github.com/lwlee2608/telegram-mcp
 ```
 
-Start pi, then run `/skill:telegram-setup`. Uninstall with `pi remove git:github.com/lwlee2608/telegram-mcp`. Pi does not ask before tool calls, so the package asks you to approve each post and reaction, and it blocks them in runs with no UI (`pi -p`). Reads need no approval.
+Start pi, then run `/skill:telegram-setup`. Uninstall with `pi remove git:github.com/lwlee2608/telegram-mcp`. Pi does not ask before tool calls, so the package asks you to approve each post, edit, and reaction, and it blocks them in runs with no UI (`pi -p`). Reads need no approval.
 
 The plugin and the package start the server with `scripts/telegram-mcp`. On first start, it downloads the release binary for the version in `.claude-plugin/plugin.json` to `~/.cache/telegram-mcp/<version>/`, and checks it against the release `checksums.txt`. That check finds a damaged download; it does not prove who published the release. Uninstall leaves the cache, the stored token, and `~/.config/telegram-mcp`.
 
@@ -65,13 +80,13 @@ First create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and cop
 
 The server reads the token and the allowed chats on each call, so no restart is needed after setup. Run setup again to add another chat. Setup ignores posts other than the connect command, and updates from before the run, except a connect command with the code given by `--code`. Edit `config.json` to remove a chat.
 
-In the default permission mode, Claude Code asks before each `send_message`, `send_document` and `react_to_message` call. Do not add them to `permissions.allow`. Auto or bypass modes may skip the prompt.
+In the default permission mode, Claude Code asks before each `send_message`, `edit_message`, `send_document` and `react_to_message` call. Do not add them to `permissions.allow`. Auto or bypass modes may skip the prompt.
 
 ## Reading
 
 Telegram keeps a bot's updates for 24 hours only, and never sends the bot its own posts. So each `read_messages` call fetches new updates into a local store, `~/.config/telegram-mcp/messages.json`, which keeps the last 500 messages of each allowed chat and of the owner's DMs. `send_message` and `send_document` add each post they make. Messages from chats that are not allowed are not stored, except `/connect` commands, which are kept for the next setup run. DMs from anyone but the owner are dropped; only a pending DM `/connect <code>` is kept, the newest per account with the code and the sender's id, name and username, until the next `setup --owner` run. Text and captions are stored; other kinds show as a placeholder such as `[photo]`. For a file, the store also keeps its Telegram file id, name, type and size, so `get_attachment` can download it later. An edited message replaces its stored text.
 
-When Telegram upgrades an allowed group to a supergroup, the store keeps the group's messages under the new chat id. The supergroup numbers its messages anew, so `read_messages` shows no id for messages from before the upgrade, and the agent cannot react to them. A store written by an older version does not record which messages came before the upgrade, so all messages it holds for an upgraded group have no id. A reaction sent to the old group id fails, records the upgrade, and sets no reaction. If setup in version 0.3.0 re-added an upgraded group, the config lost the record of the upgrade, and that group's messages from before the upgrade still show ids that may point at other messages: do not react to those.
+When Telegram upgrades an allowed group to a supergroup, the store keeps the group's messages under the new chat id. The supergroup numbers its messages anew, so `read_messages` shows no id for messages from before the upgrade, and the agent cannot edit or react to them. A store written by an older version does not record which messages came before the upgrade, so all messages it holds for an upgraded group have no id. An edit or reaction sent to the old group id fails and records the upgrade. The server does not retry it with the new id. If setup in version 0.3.0 re-added an upgraded group, the config lost the record of the upgrade, and that group's messages from before the upgrade still show ids that may point at other messages: do not edit or react to those.
 
 The bot sees only messages sent while it is in the chat. In a group, a bot with privacy mode on (the default) sees only commands and replies to it, unless it is an admin. To read all group messages, send `/setprivacy` to @BotFather, pick the bot, and choose **Disable**. Then remove the bot from each group and add it again: Telegram applies the change only when the bot joins. The group stays allowed. `telegram-mcp status` shows whether privacy mode is off.
 

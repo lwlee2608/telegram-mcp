@@ -31,6 +31,7 @@ type Message struct {
 	ID     int64          `json:"id"`
 	Date   int64          `json:"date"`
 	From   string         `json:"from,omitempty"`
+	SentBy int64          `json:"sent_by,omitempty"`
 	Text   string         `json:"text"`
 	File   *telegram.File `json:"file,omitempty"`
 	// Sent in a group before its upgrade; the supergroup reuses its id.
@@ -119,6 +120,13 @@ func (s Store) AddBatch(batch []telegram.Update, cfg *config.Config, also func(i
 
 func (s Store) MoveChat(from, to int64) error {
 	return s.update(func(d *data) { d.move(from, to) })
+}
+
+// Channel posts show the channel as sender, not the bot that posted them.
+func (s Store) AddSent(m telegram.Message, botID int64) error {
+	return s.update(func(d *data) {
+		d.put(m.Chat.ID, Message{ID: m.MessageID, Date: m.Date, From: m.Sender(), Text: m.Text, SentBy: botID})
+	})
 }
 
 // Add stores messages from allowed chats and keeps /connect commands for setup.
@@ -233,6 +241,7 @@ func (s Store) OldOnly(chat, id int64) (bool, error) {
 func (d *data) put(chat int64, m Message) {
 	msgs := d.Chats[chat]
 	if i := slices.IndexFunc(msgs, func(x Message) bool { return x.ID == m.ID && x.Date == m.Date }); i >= 0 {
+		m.SentBy = cmp.Or(m.SentBy, msgs[i].SentBy)
 		msgs[i] = m
 	} else {
 		msgs = append(msgs, m)

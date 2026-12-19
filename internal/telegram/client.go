@@ -244,14 +244,33 @@ type ReplyParameters struct {
 	Quote     string `json:"quote,omitempty"`
 }
 
-func (c *Client) SendMessage(ctx context.Context, chat, text string, reply *ReplyParameters) (Message, error) {
+type MessageEntity struct {
+	Type   string `json:"type"`
+	Offset int    `json:"offset"`
+	Length int    `json:"length"`
+}
+
+func (c *Client) SendMessage(ctx context.Context, chat, text string, reply *ReplyParameters, entities ...MessageEntity) (Message, error) {
 	params := struct {
-		ChatID string           `json:"chat_id"`
-		Text   string           `json:"text"`
-		Reply  *ReplyParameters `json:"reply_parameters,omitempty"`
-	}{chat, text, reply}
+		ChatID   string           `json:"chat_id"`
+		Text     string           `json:"text"`
+		Reply    *ReplyParameters `json:"reply_parameters,omitempty"`
+		Entities []MessageEntity  `json:"entities,omitempty"`
+	}{chat, text, reply, entities}
 	var msg Message
 	err := c.call(ctx, "sendMessage", params, &msg)
+	return msg, err
+}
+
+func (c *Client) EditMessageText(ctx context.Context, chatID, messageID int64, text string, entities ...MessageEntity) (Message, error) {
+	params := struct {
+		ChatID    int64           `json:"chat_id"`
+		MessageID int64           `json:"message_id"`
+		Text      string          `json:"text"`
+		Entities  []MessageEntity `json:"entities,omitempty"`
+	}{chatID, messageID, text, entities}
+	var msg Message
+	err := c.call(ctx, "editMessageText", params, &msg)
 	return msg, err
 }
 

@@ -5,6 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const sendTool = "mcp__telegram__send_message";
+const editTool = "mcp__telegram__edit_message";
 const reactTool = "mcp__telegram__react_to_message";
 const documentTool = "mcp__telegram__send_document";
 
@@ -23,13 +24,23 @@ function onlyAllowedChat(): Chat | undefined {
 export default function (pi: ExtensionAPI) {
 	pi.registerMcpServer("telegram", {
 		command: fileURLToPath(new URL("../scripts/telegram-mcp", import.meta.url)),
-		description: "Post messages and files, read, and react to messages in the user's Telegram channel or group, and download their files",
+		description: "Post, edit, read, and react to messages in the user's Telegram channel or group, and send and download files",
 		// Pi shows no MCP dialogs, so the hook below asks before each send_document instead of the server.
 		env: { TELEGRAM_MCP_CLIENT_CONFIRMS: "1" },
 	});
 
-	// Pi runs tools without approval; posts and reactions are public, so ask for each.
+	// Pi runs tools without approval; posts, edits, and reactions are public, so ask for each.
 	pi.on("tool_call", async (event, ctx) => {
+		if (event.toolName === editTool) {
+			const input = event.input as { chat?: string; message_id?: number; text?: string; code_blocks?: boolean };
+			if (!input.chat || !Number.isSafeInteger(input.message_id) || (input.message_id ?? 0) <= 0) {
+				return { block: true, reason: "A Telegram edit needs a chat and a positive message ID." };
+			}
+			const title = `Replace Telegram message ${input.message_id} in ${input.chat}${input.code_blocks ? " (code blocks)" : ""}?`;
+			const ok = ctx.hasUI && (await ctx.ui.confirm(title, input.text ?? ""));
+			if (!ok) return { block: true, reason: "The user did not approve this Telegram edit." };
+			return;
+		}
 		if (event.toolName === reactTool) {
 			const input = event.input as { chat?: string; message_id?: number; emoji?: string };
 			const what = input.emoji ? `React ${input.emoji} to` : "Remove the bot's reaction from";
@@ -38,7 +49,7 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 		if (event.toolName !== sendTool && event.toolName !== documentTool) return;
-		const input = event.input as { chat?: string; text?: string; path?: string; caption?: string; reply_to?: number; quote?: string };
+		const input = event.input as { chat?: string; text?: string; code_blocks?: boolean; path?: string; caption?: string; reply_to?: number; quote?: string };
 		if (input.reply_to !== undefined && (!Number.isSafeInteger(input.reply_to) || input.reply_to <= 0)) {
 			return { block: true, reason: "A Telegram reply needs a positive message ID." };
 		}
@@ -68,7 +79,7 @@ export default function (pi: ExtensionAPI) {
 				return { block: true, reason: `Cannot read ${input.path}: ${(err as Error).message}` };
 			}
 		}
-		const title = [`${what} to Telegram`, target, reply].filter(Boolean).join(" ") + "?";
+		const title = [`${what} to Telegram`, target, reply, input.code_blocks ? "(code blocks)" : ""].filter(Boolean).join(" ") + "?";
 		const ok = ctx.hasUI && (await ctx.ui.confirm(title, quote + ((file ? input.caption : input.text) ?? "")));
 		if (!ok) return { block: true, reason: "The user did not approve this Telegram post." };
 	});

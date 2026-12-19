@@ -40,10 +40,18 @@ const (
 )
 
 type SendMessageInput struct {
-	Chat    string `json:"chat,omitempty" jsonschema:"target chat: @username or numeric chat id of an allowed channel or group; required for replies; omit for plain posts when only one chat is allowed"`
-	Text    string `json:"text" jsonschema:"plain text to post, max 4096 characters"`
-	ReplyTo *int64 `json:"reply_to,omitempty" jsonschema:"positive id of a message in chat, from read_messages, to post as a reply to; needs chat; omit for a plain post"`
-	Quote   string `json:"quote,omitempty" jsonschema:"part of the replied-to message to show as a quote: an exact substring of its text or caption, without the [photo]-style placeholder read_messages adds; needs reply_to"`
+	Chat       string `json:"chat,omitempty" jsonschema:"target chat: @username or numeric chat id of an allowed channel or group; required for replies; omit for plain posts when only one chat is allowed"`
+	Text       string `json:"text" jsonschema:"text to post, max 4096 characters"`
+	CodeBlocks bool   `json:"code_blocks,omitempty" jsonschema:"render blocks between lines of three backticks as monospace; all other text stays literal; default false"`
+	ReplyTo    *int64 `json:"reply_to,omitempty" jsonschema:"positive id of a message in chat, from read_messages, to post as a reply to; needs chat; omit for a plain post"`
+	Quote      string `json:"quote,omitempty" jsonschema:"part of the replied-to message to show as a quote: an exact substring of its text or caption, without the [photo]-style placeholder read_messages adds; needs reply_to"`
+}
+
+type EditMessageInput struct {
+	Chat       string `json:"chat" jsonschema:"@username or numeric chat id of an allowed channel or group"`
+	MessageID  int64  `json:"message_id" jsonschema:"positive id of a text message the bot sent in chat"`
+	Text       string `json:"text" jsonschema:"full replacement text, max 4096 characters"`
+	CodeBlocks bool   `json:"code_blocks,omitempty" jsonschema:"render blocks between lines of three backticks as monospace; all other text stays literal; default false"`
 }
 
 type SendDocumentInput struct {
@@ -115,7 +123,7 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "send_message",
-		Description: "Post a plain text message to a Telegram channel or group as the bot, optionally as a reply to a message there that quotes part of it. Only chats allowed by `telegram-mcp setup` are accepted.",
+		Description: "Post text with optional code blocks to a Telegram channel or group as the bot, optionally as a reply to a message there that quotes part of it. Only chats allowed by `telegram-mcp setup` are accepted.",
 		Annotations: &mcp.ToolAnnotations{Title: "Send Telegram message"},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in SendMessageInput) (*mcp.CallToolResult, SendMessageOutput, error) {
 		reply, err := replyParams(in.Chat, in.ReplyTo, in.Quote)
@@ -135,24 +143,74 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 				return nil, SendMessageOutput{}, err
 			}
 		}
+		text, entities, err := messageText(in.Text, in.CodeBlocks)
+		if err != nil {
+			return nil, SendMessageOutput{}, err
+		}
 		client := telegram.NewClient(token, baseURL)
-		msg, err := client.SendMessage(ctx, strconv.FormatInt(chat.ID, 10), in.Text, reply)
+		msg, err := client.SendMessage(ctx, strconv.FormatInt(chat.ID, 10), text, reply, entities...)
 		if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && apiErr.MigrateTo != 0 {
 			from := chat.ID
 			if chat, err = migrate(ctx, st, configDir, from, apiErr.MigrateTo); err == nil {
 				if reply != nil {
 					return nil, SendMessageOutput{}, fmt.Errorf("nothing was posted: group %d was upgraded to a supergroup with id %d, which numbers its messages anew; read its messages again and reply with chat %d", from, chat.ID, chat.ID)
 				}
-				msg, err = client.SendMessage(ctx, strconv.FormatInt(chat.ID, 10), in.Text, nil)
+				msg, err = client.SendMessage(ctx, strconv.FormatInt(chat.ID, 10), text, nil, entities...)
 			}
 		}
 		if err != nil {
 			return nil, SendMessageOutput{}, err
 		}
-		if err := st.Add([]telegram.Update{{Message: &msg}}, func(int64) bool { return true }); err != nil {
-			slog.Warn("could not store the sent message", "error", err)
+		return nil, recordText(st, chat, msg, token), nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "edit_message",
+		Description: "Replace the full text of a message the bot sent in an allowed Telegram group or channel, with optional code blocks. Channel posts must be on record as sent by this bot. Cannot edit file captions.",
+		Annotations: &mcp.ToolAnnotations{Title: "Edit Telegram message"},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in EditMessageInput) (*mcp.CallToolResult, SendMessageOutput, error) {
+		if in.Chat == "" || in.MessageID <= 0 {
+			return nil, SendMessageOutput{}, errors.New("edit_message needs chat and a positive message_id")
 		}
-		return nil, SendMessageOutput{MessageID: msg.MessageID, ChatID: msg.Chat.ID, Chat: chat.String()}, nil
+		text, entities, err := messageText(in.Text, in.CodeBlocks)
+		if err != nil {
+			return nil, SendMessageOutput{}, err
+		}
+		if strings.TrimSpace(text) == "" {
+			return nil, SendMessageOutput{}, errors.New("replacement text must not be empty")
+		}
+		token, cfg, err := load(configDir)
+		if err != nil {
+			return nil, SendMessageOutput{}, err
+		}
+		chat, err := cfg.Resolve(in.Chat)
+		if err != nil {
+			return nil, SendMessageOutput{}, err
+		}
+		if err := checkCurrent(st, chat, in.Chat, in.MessageID, "edit"); err != nil {
+			return nil, SendMessageOutput{}, err
+		}
+		// Telegram enforces authorship in groups, but channel admins may edit others' posts.
+		if chat.Type != "group" && chat.Type != "supergroup" {
+			m, ok, err := st.Message(chat.ID, in.MessageID)
+			if err != nil {
+				return nil, SendMessageOutput{}, err
+			}
+			if !ok || m.SentBy == 0 || m.SentBy != botID(token) {
+				return nil, SendMessageOutput{}, fmt.Errorf("cannot verify that this bot sent channel message %d", in.MessageID)
+			}
+		}
+		msg, err := telegram.NewClient(token, baseURL).EditMessageText(ctx, chat.ID, in.MessageID, text, entities...)
+		if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && apiErr.MigrateTo != 0 {
+			if _, err := migrate(ctx, st, configDir, chat.ID, apiErr.MigrateTo); err != nil {
+				return nil, SendMessageOutput{}, fmt.Errorf("nothing was edited: %w", err)
+			}
+			return nil, SendMessageOutput{}, fmt.Errorf("nothing was edited: group %d was upgraded to a supergroup with id %d, which numbers its messages anew; read its messages again and edit with chat %d", chat.ID, apiErr.MigrateTo, apiErr.MigrateTo)
+		}
+		if err != nil {
+			return nil, SendMessageOutput{}, err
+		}
+		return nil, recordText(st, chat, msg, token), nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -364,6 +422,23 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 	})
 
 	return server
+}
+
+// The numeric prefix identifies the bot across token rotations.
+func botID(token string) int64 {
+	prefix, _, _ := strings.Cut(token, ":")
+	id, err := strconv.ParseInt(prefix, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return id
+}
+
+func recordText(st store.Store, chat config.Chat, msg telegram.Message, token string) SendMessageOutput {
+	if err := st.AddSent(msg, botID(token)); err != nil {
+		slog.Warn("could not store the bot's message", "error", err)
+	}
+	return SendMessageOutput{MessageID: msg.MessageID, ChatID: msg.Chat.ID, Chat: chat.String()}
 }
 
 func replyParams(chat string, replyTo *int64, quote string) (*telegram.ReplyParameters, error) {
