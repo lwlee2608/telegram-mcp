@@ -102,6 +102,10 @@ func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
 		f.sendDocument(w, r)
 		return
 	}
+	if filepath.Base(r.URL.Path) == "sendSticker" {
+		f.sendSticker(w, r)
+		return
+	}
 	var p struct {
 		Offset    int64
 		Timeout   int
@@ -150,6 +154,9 @@ func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		f.mu.Unlock()
 		reply(true)
+	case "getStickerSet":
+		f.mu.Unlock()
+		reply(map[string]any{"name": "Rei", "stickers": []any{map[string]any{"file_id": "CAAC-1_x", "emoji": "🎄", "width": 512}}})
 	case "getFile":
 		f.getFiles++
 		size := len(f.files[p.FileID])

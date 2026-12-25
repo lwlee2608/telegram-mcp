@@ -1,6 +1,6 @@
 ---
 name: telegram-setup
-description: Set up telegram-mcp or check it - save the Telegram bot token, allow a channel or group to post to and read, let the agent read the user's DMs to the bot, and let the bot read all group messages. Use when the user asks to set up, configure, check, or fix Telegram posting or reading, to add a channel or group, to read the user's DMs to the bot, when read_messages misses group messages, or when send_message, send_document, read_messages, react_to_message, or get_attachment fails with "no bot token", "no allowed chats", "not allowed", or a Telegram error about the chat.
+description: Set up telegram-mcp or check it - save the Telegram bot token, allow a channel or group to post to and read, let the agent read the user's DMs to the bot, and let the bot read all group messages. Use when the user asks to set up, configure, check, or fix Telegram posting or reading, to add a channel or group, to read the user's DMs to the bot, when read_messages misses group messages, or when send_message, edit_message, send_document, send_sticker, read_messages, react_to_message, or get_attachment fails with "no bot token", "no allowed chats", "not allowed", or a Telegram error about the chat.
 ---
 
 # Telegram setup
