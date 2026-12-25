@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { realpathSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import register from "./extension.ts";
 
 test("edits require approval of the chat, message id and replacement text", async () => {
@@ -39,4 +41,23 @@ test("approval previews escape controls without changing the message", async () 
 		assert.equal(preview, diagram + "\\u001b[8mB\\u000dC\\u202e\n\n" + target);
 		assert.equal(input.text, text);
 	}
+});
+
+test("stickers require approval of the chat and the sticker", async () => {
+	let hook;
+	register({
+		registerMcpServer(name, config) {
+			assert.equal(config.env.TELEGRAM_MCP_CLIENT_CONFIRMS_STICKERS, "1");
+		},
+		on(name, fn) { if (name === "tool_call") hook = fn; },
+	});
+	const event = { toolName: "mcp__telegram__send_sticker", input: { chat: "-2", file_id: "CAAC" } };
+	assert.equal((await hook(event, { hasUI: false })).block, true);
+	let title;
+	const ctx = { hasUI: true, ui: { confirm(t) { title = t; return true; } } };
+	assert.equal(await hook(event, ctx), undefined);
+	assert.equal(title, "Send sticker CAAC to Telegram -2?");
+	const path = realpathSync(fileURLToPath(import.meta.url));
+	assert.equal(await hook({ ...event, input: { chat: "-2", path } }, ctx), undefined);
+	assert.ok(title.startsWith(`Send sticker ${path} (`));
 });

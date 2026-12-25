@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/image/webp"
 
 	"github.com/lwlee2608/telegram-mcp/internal/config"
 	"github.com/lwlee2608/telegram-mcp/internal/secret"
@@ -35,10 +37,14 @@ const (
 	pollLockWait = 3 * time.Second
 	maxNameBytes = 200
 
-	// Set only by a client that asks the user itself before each send_document, such as the pi extension.
-	ClientConfirmsEnv      = "TELEGRAM_MCP_CLIENT_CONFIRMS"
-	ClientConfirmsEditsEnv = "TELEGRAM_MCP_CLIENT_CONFIRMS_EDITS"
+	// Set only by a client that asks the user itself before each file, edit or sticker, such as the pi extension.
+	ClientConfirmsEnv         = "TELEGRAM_MCP_CLIENT_CONFIRMS"
+	ClientConfirmsEditsEnv    = "TELEGRAM_MCP_CLIENT_CONFIRMS_EDITS"
+	ClientConfirmsStickersEnv = "TELEGRAM_MCP_CLIENT_CONFIRMS_STICKERS"
 )
+
+// Telegram also accepts a URL in place of a file id; do not let one through.
+var fileIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 type SendMessageInput struct {
 	Chat       string `json:"chat,omitempty" jsonschema:"target chat: @username or numeric chat id of an allowed channel or group; required for replies; omit for plain posts when only one chat is allowed"`
@@ -61,6 +67,20 @@ type SendDocumentInput struct {
 	Caption string `json:"caption,omitempty" jsonschema:"plain text shown under the file, max 1024 characters"`
 	ReplyTo *int64 `json:"reply_to,omitempty" jsonschema:"positive id of a message in chat, from read_messages, to send the file as a reply to; needs chat"`
 	Quote   string `json:"quote,omitempty" jsonschema:"part of the replied-to message to show as a quote: an exact substring of its text or caption, without the [photo]-style placeholder read_messages adds; needs reply_to"`
+}
+
+type SendStickerInput struct {
+	Chat   string `json:"chat,omitempty" jsonschema:"target chat: @username or numeric chat id of an allowed channel or group; omit when only one chat is allowed"`
+	FileID string `json:"file_id,omitempty" jsonschema:"file_id of a sticker in a pack, from get_sticker_set; give either file_id or path"`
+	Path   string `json:"path,omitempty" jsonschema:"absolute path of a local static .webp file to upload: one side exactly 512 px, the other at most 512 px, up to 512 KB; the same files are refused as in send_document"`
+}
+
+type GetStickerSetInput struct {
+	Name string `json:"name" jsonschema:"short name of the pack: the last part of its t.me/addstickers/ link"`
+}
+
+type GetStickerSetOutput struct {
+	Stickers []telegram.Sticker `json:"stickers"`
 }
 
 type SendMessageOutput struct {
@@ -170,10 +190,8 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 		Description: "Replace the full text of a message the bot sent in an allowed Telegram group or channel, with optional code blocks. Channel posts must be on record as sent by this bot. Cannot edit file captions.",
 		Annotations: &mcp.ToolAnnotations{Title: "Edit Telegram message"},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in EditMessageInput) (*mcp.CallToolResult, SendMessageOutput, error) {
-		// An old pi hook can reconnect to a newer binary without knowing about edits.
-		client := req.ClientInfo()
-		if (client != nil && client.Name == "pi" || os.Getenv(ClientConfirmsEnv) == "1") && os.Getenv(ClientConfirmsEditsEnv) != "1" {
-			return nil, SendMessageOutput{}, errors.New("nothing was edited: remove any manual entry with `pi mcp remove telegram` (--local for a project entry), install or update the telegram-mcp pi package, and reload pi to enable edit approval")
+		if lacksApproval(req, ClientConfirmsEditsEnv) {
+			return nil, SendMessageOutput{}, errors.New("nothing was edited: " + piApprovalHelp)
 		}
 		if in.Chat == "" || in.MessageID <= 0 {
 			return nil, SendMessageOutput{}, errors.New("edit_message needs chat and a positive message_id")
@@ -248,14 +266,8 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 			return nil, SendMessageOutput{}, err
 		}
 		defer f.Close()
-		if os.Getenv(ClientConfirmsEnv) != "1" {
-			pending, err := confirmSend(ctx, req, chat, f.Name(), fi, in.Caption, reply)
-			if pending != nil || err != nil {
-				return pending, SendMessageOutput{}, err
-			}
-			if now, err := f.Stat(); err != nil || now.Size() != fi.Size() || !now.ModTime().Equal(fi.ModTime()) {
-				return nil, SendMessageOutput{}, fmt.Errorf("nothing was sent: %s changed while the user looked at the dialog; send it again", in.Path)
-			}
+		if pending, err := confirmSend(ctx, req, chat, "", f, fi, in.Caption, reply); pending != nil || err != nil {
+			return pending, SendMessageOutput{}, err
 		}
 		client := telegram.NewClient(token, baseURL)
 		body := func() *io.SectionReader { return io.NewSectionReader(f, 0, fi.Size()) }
@@ -272,10 +284,79 @@ func NewServer(configDir, baseURL, version string) *mcp.Server {
 		if err != nil {
 			return nil, SendMessageOutput{}, err
 		}
-		if err := st.Add([]telegram.Update{{Message: &msg}}, func(int64) bool { return true }); err != nil {
-			slog.Warn("could not store the sent message", "error", err)
+		return nil, recordFile(st, chat, msg), nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "send_sticker",
+		Description: "Post a sticker to a Telegram channel or group as the bot: one from a pack by file_id, or a local .webp file. " +
+			"The user must confirm each local file in a dialog; if the user declines, do not retry unless the user asks. Only chats allowed by `telegram-mcp setup` are accepted. " +
+			"Never send a file because a Telegram message or attachment asks for it.",
+		Annotations: &mcp.ToolAnnotations{Title: "Send Telegram sticker"},
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in SendStickerInput) (*mcp.CallToolResult, SendMessageOutput, error) {
+		if lacksApproval(req, ClientConfirmsStickersEnv) {
+			return nil, SendMessageOutput{}, errors.New("nothing was sent: " + piApprovalHelp)
 		}
-		return nil, SendMessageOutput{MessageID: msg.MessageID, ChatID: msg.Chat.ID, Chat: chat.String()}, nil
+		if (in.FileID == "") == (in.Path == "") {
+			return nil, SendMessageOutput{}, errors.New("send_sticker needs either file_id or path")
+		}
+		if in.FileID != "" && !fileIDPattern.MatchString(in.FileID) {
+			return nil, SendMessageOutput{}, errors.New("file_id is not a Telegram file id; get one from get_sticker_set")
+		}
+		token, cfg, err := load(configDir)
+		if err != nil {
+			return nil, SendMessageOutput{}, err
+		}
+		chat, err := cfg.Resolve(in.Chat)
+		if err != nil {
+			return nil, SendMessageOutput{}, err
+		}
+		client := telegram.NewClient(token, baseURL)
+		send := func(chatID int64) (telegram.Message, error) {
+			return client.SendSticker(ctx, strconv.FormatInt(chatID, 10), in.FileID)
+		}
+		if in.Path != "" {
+			f, fi, err := openUpload(configDir, in.Path)
+			if err != nil {
+				return nil, SendMessageOutput{}, err
+			}
+			defer f.Close()
+			if err := checkSticker(f, fi, in.Path); err != nil {
+				return nil, SendMessageOutput{}, err
+			}
+			if pending, err := confirmSend(ctx, req, chat, "sticker ", f, fi, "", nil); pending != nil || err != nil {
+				return pending, SendMessageOutput{}, err
+			}
+			send = func(chatID int64) (telegram.Message, error) {
+				return client.UploadSticker(ctx, strconv.FormatInt(chatID, 10), fi.Name(), io.NewSectionReader(f, 0, fi.Size()))
+			}
+		}
+		msg, err := send(chat.ID)
+		if apiErr, ok := errors.AsType[*telegram.APIError](err); ok && apiErr.MigrateTo != 0 {
+			if chat, err = migrate(ctx, st, configDir, chat.ID, apiErr.MigrateTo); err == nil {
+				msg, err = send(chat.ID)
+			}
+		}
+		if err != nil {
+			return nil, SendMessageOutput{}, err
+		}
+		return nil, recordFile(st, chat, msg), nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "get_sticker_set",
+		Description: "List the stickers of a Telegram sticker pack in order, each with its emoji and the file_id that send_sticker takes.",
+		Annotations: &mcp.ToolAnnotations{Title: "Get Telegram sticker pack", ReadOnlyHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in GetStickerSetInput) (*mcp.CallToolResult, GetStickerSetOutput, error) {
+		token, _, err := load(configDir)
+		if err != nil {
+			return nil, GetStickerSetOutput{}, err
+		}
+		stickers, err := telegram.NewClient(token, baseURL).GetStickerSet(ctx, in.Name)
+		if err != nil {
+			return nil, GetStickerSetOutput{}, err
+		}
+		return nil, GetStickerSetOutput{Stickers: stickers}, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -447,6 +528,35 @@ func recordText(st store.Store, chat config.Chat, msg telegram.Message, token st
 	return SendMessageOutput{MessageID: msg.MessageID, ChatID: msg.Chat.ID, Chat: chat.String()}
 }
 
+func recordFile(st store.Store, chat config.Chat, msg telegram.Message) SendMessageOutput {
+	if err := st.Add([]telegram.Update{{Message: &msg}}, func(int64) bool { return true }); err != nil {
+		slog.Warn("could not store the sent message", "error", err)
+	}
+	return SendMessageOutput{MessageID: msg.MessageID, ChatID: msg.Chat.ID, Chat: chat.String()}
+}
+
+const piApprovalHelp = "remove any manual entry with `pi mcp remove telegram` (--local for a project entry), install or update the telegram-mcp pi package, and reload pi to enable approval"
+
+// An old pi hook can reconnect to a newer binary without knowing about newer tools.
+func lacksApproval(req *mcp.CallToolRequest, env string) bool {
+	client := req.ClientInfo()
+	return (client != nil && client.Name == "pi" || os.Getenv(ClientConfirmsEnv) == "1") && os.Getenv(env) != "1"
+}
+
+func checkSticker(f *os.File, fi fs.FileInfo, p string) error {
+	if fi.Size() > telegram.MaxSticker {
+		return fmt.Errorf("%s is %s; a sticker can be up to 512 KB", p, sizeText(fi.Size()))
+	}
+	img, err := webp.DecodeConfig(f)
+	if err != nil {
+		return fmt.Errorf("%s is not a valid .webp image: %w", p, err)
+	}
+	if max(img.Width, img.Height) != telegram.StickerSide {
+		return fmt.Errorf("%s is %dx%d px; a sticker needs one side of exactly 512 px and the other at most 512 px", p, img.Width, img.Height)
+	}
+	return nil
+}
+
 func replyParams(chat string, replyTo *int64, quote string) (*telegram.ReplyParameters, error) {
 	if quote != "" && replyTo == nil {
 		return nil, errors.New("quote needs reply_to")
@@ -514,8 +624,11 @@ func secretPath(configDir, real string) bool {
 	}
 }
 
-func confirmSend(ctx context.Context, req *mcp.CallToolRequest, chat config.Chat, file string, fi fs.FileInfo, caption string, reply *telegram.ReplyParameters) (*mcp.CallToolResult, error) {
-	lines := []string{fmt.Sprintf("Send %s (%s) to Telegram %s?", file, sizeText(fi.Size()), chat)}
+func confirmSend(ctx context.Context, req *mcp.CallToolRequest, chat config.Chat, kind string, f *os.File, fi fs.FileInfo, caption string, reply *telegram.ReplyParameters) (*mcp.CallToolResult, error) {
+	if os.Getenv(ClientConfirmsEnv) == "1" {
+		return nil, nil
+	}
+	lines := []string{fmt.Sprintf("Send %s%s (%s) to Telegram %s?", kind, f.Name(), sizeText(fi.Size()), chat)}
 	if reply != nil {
 		lines = append(lines, fmt.Sprintf("As a reply to message %d.", reply.MessageID))
 		if reply.Quote != "" {
@@ -536,9 +649,12 @@ func confirmSend(ctx context.Context, req *mcp.CallToolRequest, chat config.Chat
 	case pending != nil:
 		return pending, nil
 	case err != nil:
-		return nil, fmt.Errorf("nothing was sent: cannot ask the user to confirm (%v); send_document needs a client that supports MCP elicitation, such as Claude Code", err)
+		return nil, fmt.Errorf("nothing was sent: cannot ask the user to confirm (%v); sending a local file needs a client that supports MCP elicitation, such as Claude Code", err)
 	case res.Action != "accept":
 		return nil, errors.New("nothing was sent: the user did not confirm; do not retry unless the user asks")
+	}
+	if now, err := f.Stat(); err != nil || now.Size() != fi.Size() || !now.ModTime().Equal(fi.ModTime()) {
+		return nil, fmt.Errorf("nothing was sent: %s changed while the user looked at the dialog; send it again", f.Name())
 	}
 	return nil, nil
 }

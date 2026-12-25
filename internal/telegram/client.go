@@ -19,6 +19,8 @@ const (
 	DefaultBaseURL  = "https://api.telegram.org"
 	MaxDownload     = 20 << 20
 	MaxUpload       = 50 << 20
+	MaxSticker      = 512 << 10
+	StickerSide     = 512
 	downloadTimeout = 2 * time.Minute
 	uploadTimeout   = 5 * time.Minute
 )
@@ -275,14 +277,41 @@ func (c *Client) EditMessageText(ctx context.Context, chatID, messageID int64, t
 	return msg, err
 }
 
-// The body streams from r, so a retry needs a fresh reader.
+type Sticker struct {
+	FileID string `json:"file_id"`
+	Emoji  string `json:"emoji,omitempty"`
+}
+
+func (c *Client) GetStickerSet(ctx context.Context, name string) ([]Sticker, error) {
+	var set struct {
+		Stickers []Sticker `json:"stickers"`
+	}
+	err := c.call(ctx, "getStickerSet", map[string]string{"name": name}, &set)
+	return set.Stickers, err
+}
+
+func (c *Client) SendSticker(ctx context.Context, chat, fileID string) (Message, error) {
+	var msg Message
+	err := c.call(ctx, "sendSticker", map[string]string{"chat_id": chat, "sticker": fileID}, &msg)
+	return msg, err
+}
+
+func (c *Client) UploadSticker(ctx context.Context, chat, name string, r io.Reader) (Message, error) {
+	return c.upload(ctx, "sendSticker", "sticker", chat, name, r, "", nil)
+}
+
 func (c *Client) SendDocument(ctx context.Context, chat, name string, r io.Reader, caption string, reply *ReplyParameters) (Message, error) {
+	return c.upload(ctx, "sendDocument", "document", chat, name, r, caption, reply)
+}
+
+// The body streams from r, so a retry needs a fresh reader.
+func (c *Client) upload(ctx context.Context, method, field, chat, name string, r io.Reader, caption string, reply *ReplyParameters) (Message, error) {
 	pr, pw := io.Pipe()
 	form := multipart.NewWriter(pw)
 	go func() {
-		pw.CloseWithError(writeForm(form, chat, name, r, caption, reply))
+		pw.CloseWithError(writeForm(form, field, chat, name, r, caption, reply))
 	}()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/bot"+c.token+"/sendDocument", pr)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/bot"+c.token+"/"+method, pr)
 	if err != nil {
 		_ = pr.Close()
 		return Message{}, c.redact(err)
@@ -291,12 +320,12 @@ func (c *Client) SendDocument(ctx context.Context, chat, name string, r io.Reade
 	client := *c.http
 	client.Timeout = uploadTimeout
 	var msg Message
-	err = c.do(&client, req, "sendDocument", &msg)
+	err = c.do(&client, req, method, &msg)
 	_ = pr.Close()
 	return msg, err
 }
 
-func writeForm(form *multipart.Writer, chat, name string, r io.Reader, caption string, reply *ReplyParameters) error {
+func writeForm(form *multipart.Writer, field, chat, name string, r io.Reader, caption string, reply *ReplyParameters) error {
 	fields := map[string]string{"chat_id": chat, "caption": caption}
 	if reply != nil {
 		data, err := json.Marshal(reply)
@@ -313,7 +342,7 @@ func writeForm(form *multipart.Writer, chat, name string, r io.Reader, caption s
 			return err
 		}
 	}
-	part, err := form.CreateFormFile("document", name)
+	part, err := form.CreateFormFile(field, name)
 	if err != nil {
 		return err
 	}
