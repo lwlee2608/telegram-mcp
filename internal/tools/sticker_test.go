@@ -45,6 +45,16 @@ func webpData(width, height, size int) string {
 	binary.LittleEndian.PutUint32(b[16:], uint32(size-20))
 	b[20] = 0x2f
 	binary.LittleEndian.PutUint32(b[21:], uint32(width-1)|uint32(height-1)<<14)
+	copy(b[25:], "\x88\x88\x08") // five one-symbol Huffman codes: a single-color image
+	return string(b)
+}
+
+func animatedWebp(width, height int) string {
+	b := []byte("RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02\x00\x00\x00")
+	b = append(b, byte(width-1), byte((width-1)>>8), 0, byte(height-1), byte((height-1)>>8), 0)
+	b = append(b, "ANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00ANMF\x10\x00\x00\x00"...)
+	b = append(b, make([]byte, 16)...)
+	binary.LittleEndian.PutUint32(b[4:], uint32(len(b)-8))
 	return string(b)
 }
 
@@ -101,7 +111,9 @@ func TestSendStickerRefused(t *testing.T) {
 		{map[string]any{"file_id": "a", "path": ok}, "either file_id or path"},
 		{map[string]any{"file_id": "https://example.com/a.webp"}, "not a Telegram file id"},
 		{map[string]any{"chat": "-9", "file_id": "a"}, "not allowed"},
-		{map[string]any{"path": file("a.png", "\x89PNG")}, "not a valid .webp"},
+		{map[string]any{"path": file("a.png", "\x89PNG")}, "not a valid static .webp"},
+		{map[string]any{"path": file("animated.webp", animatedWebp(512, 512))}, "not a valid static .webp"},
+		{map[string]any{"path": file("cut.webp", webpData(512, 512, 100)[:26])}, "not a valid static .webp"},
 		{map[string]any{"path": file("small.webp", webpData(300, 300, 100))}, "300x300 px"},
 		{map[string]any{"path": file("wide.webp", webpData(600, 512, 100))}, "600x512 px"},
 		{map[string]any{"path": file("big.webp", webpData(512, 512, 512<<10+1))}, "up to 512 KB"},

@@ -547,12 +547,16 @@ func checkSticker(f *os.File, fi fs.FileInfo, p string) error {
 	if fi.Size() > telegram.MaxSticker {
 		return fmt.Errorf("%s is %s; a sticker can be up to 512 KB", p, sizeText(fi.Size()))
 	}
-	img, err := webp.DecodeConfig(f)
+	img, err := webp.DecodeConfig(io.NewSectionReader(f, 0, fi.Size()))
 	if err != nil {
-		return fmt.Errorf("%s is not a valid .webp image: %w", p, err)
+		return fmt.Errorf("%s is not a valid static .webp image: %w", p, err)
 	}
 	if max(img.Width, img.Height) != telegram.StickerSide {
 		return fmt.Errorf("%s is %dx%d px; a sticker needs one side of exactly 512 px and the other at most 512 px", p, img.Width, img.Height)
+	}
+	// DecodeConfig reads only the header; Decode also fails on an animation or damaged data.
+	if _, err := webp.Decode(io.NewSectionReader(f, 0, fi.Size())); err != nil {
+		return fmt.Errorf("%s is not a valid static .webp image: %w", p, err)
 	}
 	return nil
 }
