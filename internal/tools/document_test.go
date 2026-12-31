@@ -17,8 +17,8 @@ import (
 	"github.com/lwlee2608/telegram-mcp/internal/config"
 )
 
-func (f *fakeBot) sendDocument(w http.ResponseWriter, r *http.Request) {
-	file, header, err := r.FormFile("document")
+func (f *fakeBot) sendFile(w http.ResponseWriter, r *http.Request, field string) {
+	file, header, err := r.FormFile(field)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -32,9 +32,13 @@ func (f *fakeBot) sendDocument(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"ok":false,"error_code":400,"description":"Bad Request: group chat was upgraded to a supergroup chat","parameters":{"migrate_to_chat_id":%d}}`, to)
 		return
 	}
+	sent := fmt.Sprintf(`{"file_id":"documents/sent","file_name":%q,"file_size":%d}`, header.Filename, len(data))
+	if field == "photo" {
+		sent = `[{"file_id":"photos/sent.jpg"}]`
+	}
 	f.nextID++
-	fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d,"date":%d,"chat":{"id":%d,"type":"supergroup"},"from":{"id":1,"first_name":"News Bot"},"caption":%q,"document":{"file_id":"documents/sent","file_name":%q,"file_size":%d}}}`,
-		f.nextID, f.tick(), chat, r.FormValue("caption"), header.Filename, len(data))
+	fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d,"date":%d,"chat":{"id":%d,"type":"supergroup"},"from":{"id":1,"first_name":"News Bot"},"caption":%q,%q:%s}}`,
+		f.nextID, f.tick(), chat, r.FormValue("caption"), field, sent)
 }
 
 func (f *fakeBot) sentDocs() []string {

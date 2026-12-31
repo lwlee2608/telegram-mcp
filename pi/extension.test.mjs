@@ -61,3 +61,21 @@ test("stickers require approval of the chat and the sticker", async () => {
 	assert.equal(await hook({ ...event, input: { chat: "-2", path } }, ctx), undefined);
 	assert.ok(title.startsWith(`Send sticker ${path} (`));
 });
+
+test("photos require approval of the chat, the file and the caption", async () => {
+	let hook;
+	register({
+		registerMcpServer(name, config) {
+			assert.equal(config.env.TELEGRAM_MCP_CLIENT_CONFIRMS_PHOTOS, "1");
+		},
+		on(name, fn) { if (name === "tool_call") hook = fn; },
+	});
+	const path = realpathSync(fileURLToPath(import.meta.url));
+	const event = { toolName: "mcp__telegram__send_photo", input: { chat: "-2", path, caption: "Q3" } };
+	assert.equal((await hook(event, { hasUI: false })).block, true);
+	let prompt;
+	const ctx = { hasUI: true, ui: { confirm(...args) { prompt = args; return true; } } };
+	assert.equal(await hook(event, ctx), undefined);
+	assert.ok(prompt[0].startsWith(`Send photo ${path} (`));
+	assert.equal(prompt[1], "Q3\n\n" + prompt[0]);
+});

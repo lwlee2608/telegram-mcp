@@ -9,6 +9,7 @@ const editTool = "mcp__telegram__edit_message";
 const reactTool = "mcp__telegram__react_to_message";
 const documentTool = "mcp__telegram__send_document";
 const stickerTool = "mcp__telegram__send_sticker";
+const photoTool = "mcp__telegram__send_photo";
 
 type Chat = { id: number; title?: string; username?: string };
 
@@ -38,8 +39,8 @@ export default function (pi: ExtensionAPI) {
 	pi.registerMcpServer("telegram", {
 		command: fileURLToPath(new URL("../scripts/telegram-mcp", import.meta.url)),
 		description: "Post, edit, read, and react to messages in the user's Telegram channel or group, and send and download files",
-		// Older hooks do not confirm edits or stickers. Advertise each approval separately.
-		env: { TELEGRAM_MCP_CLIENT_CONFIRMS: "1", TELEGRAM_MCP_CLIENT_CONFIRMS_EDITS: "1", TELEGRAM_MCP_CLIENT_CONFIRMS_STICKERS: "1" },
+		// Older hooks do not confirm edits, stickers or photos. Advertise each approval separately.
+		env: { TELEGRAM_MCP_CLIENT_CONFIRMS: "1", TELEGRAM_MCP_CLIENT_CONFIRMS_EDITS: "1", TELEGRAM_MCP_CLIENT_CONFIRMS_STICKERS: "1", TELEGRAM_MCP_CLIENT_CONFIRMS_PHOTOS: "1" },
 	});
 
 	// Pi runs tools without approval; posts, edits, and reactions are public, so ask for each.
@@ -61,7 +62,7 @@ export default function (pi: ExtensionAPI) {
 			if (!ok) return { block: true, reason: "The user did not approve this Telegram reaction." };
 			return;
 		}
-		if (![sendTool, documentTool, stickerTool].includes(event.toolName)) return;
+		if (![sendTool, documentTool, stickerTool, photoTool].includes(event.toolName)) return;
 		const input = event.input as { chat?: string; text?: string; code_blocks?: boolean; path?: string; file_id?: string; caption?: string; reply_to?: number; quote?: string };
 		if (input.reply_to !== undefined && (!Number.isSafeInteger(input.reply_to) || input.reply_to <= 0)) {
 			return { block: true, reason: "A Telegram reply needs a positive message ID." };
@@ -80,7 +81,8 @@ export default function (pi: ExtensionAPI) {
 		const reply = input.reply_to ? `as a reply to message ${input.reply_to}` : "";
 		const quote = input.quote ? `${input.quote.replace(/\r\n?/g, "\n").replace(/^/gm, "> ")}\n\nReply:\n` : "";
 		const sticker = event.toolName === stickerTool;
-		const file = event.toolName === documentTool || (sticker && !!input.path);
+		const photo = event.toolName === photoTool;
+		const file = event.toolName === documentTool || photo || (sticker && !!input.path);
 		let what = sticker ? `Send sticker ${input.file_id ?? ""}` : "Post";
 		if (file) {
 			if (!isAbsolute(input.path ?? "")) return { block: true, reason: "Sending a file to Telegram needs an absolute path." };
@@ -88,7 +90,7 @@ export default function (pi: ExtensionAPI) {
 				// Approve and send the symlink's target, not the name the agent gave.
 				input.path = realpathSync(input.path ?? "");
 				const size = statSync(input.path).size;
-				what = `Send ${sticker ? "sticker " : ""}${input.path} (${size < 1 << 20 ? `${(size / 1024).toFixed(1)} KB` : `${(size / (1 << 20)).toFixed(1)} MB`})`;
+				what = `Send ${sticker ? "sticker " : photo ? "photo " : ""}${input.path} (${size < 1 << 20 ? `${(size / 1024).toFixed(1)} KB` : `${(size / (1 << 20)).toFixed(1)} MB`})`;
 			} catch (err) {
 				return { block: true, reason: `Cannot read ${input.path}: ${(err as Error).message}` };
 			}
