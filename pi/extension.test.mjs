@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import register from "./extension.ts";
@@ -78,4 +80,28 @@ test("photos require approval of the chat, the file and the caption", async () =
 	assert.equal(await hook(event, ctx), undefined);
 	assert.ok(prompt[0].startsWith(`Send photo ${path} (`));
 	assert.equal(prompt[1], "Q3\n\n" + prompt[0]);
+});
+
+test("a file that changes during the prompt is not sent", async (t) => {
+	let hook;
+	register({ registerMcpServer() {}, on(name, fn) { if (name === "tool_call") hook = fn; } });
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), "telegram-mcp-")));
+	t.after(() => rmSync(dir, { recursive: true }));
+	const path = join(dir, "a.png");
+	const other = join(dir, "b.png");
+	const changes = {
+		none() {},
+		overwrite() { writeFileSync(path, "longer content"); },
+		replace() { writeFileSync(other, "first"); renameSync(other, path); },
+		delete() { rmSync(path); },
+	};
+	for (const tool of ["send_document", "send_photo", "send_sticker"]) {
+		for (const [name, change] of Object.entries(changes)) {
+			writeFileSync(path, "first");
+			const ctx = { hasUI: true, ui: { confirm() { change(); return true; } } };
+			const res = await hook({ toolName: "mcp__telegram__" + tool, input: { chat: "-2", path } }, ctx);
+			if (name === "none") assert.equal(res, undefined, tool);
+			else assert.match(res?.reason ?? "", /changed while the user looked/, `${tool} ${name}`);
+		}
+	}
 });

@@ -35,6 +35,11 @@ function onlyAllowedChat(): Chat | undefined {
 	}
 }
 
+function fileVersion(path: string): string | undefined {
+	const stat = statSync(path, { throwIfNoEntry: false });
+	return stat && [stat.dev, stat.ino, stat.size, stat.mtimeMs].join(":");
+}
+
 export default function (pi: ExtensionAPI) {
 	pi.registerMcpServer("telegram", {
 		command: fileURLToPath(new URL("../scripts/telegram-mcp", import.meta.url)),
@@ -84,11 +89,13 @@ export default function (pi: ExtensionAPI) {
 		const photo = event.toolName === photoTool;
 		const file = event.toolName === documentTool || photo || (sticker && !!input.path);
 		let what = sticker ? `Send sticker ${input.file_id ?? ""}` : "Post";
+		let approved: string | undefined;
 		if (file) {
 			if (!isAbsolute(input.path ?? "")) return { block: true, reason: "Sending a file to Telegram needs an absolute path." };
 			try {
 				// Approve and send the symlink's target, not the name the agent gave.
 				input.path = realpathSync(input.path ?? "");
+				approved = fileVersion(input.path);
 				const size = statSync(input.path).size;
 				what = `Send ${sticker ? "sticker " : photo ? "photo " : ""}${input.path} (${size < 1 << 20 ? `${(size / 1024).toFixed(1)} KB` : `${(size / (1 << 20)).toFixed(1)} MB`})`;
 			} catch (err) {
@@ -98,5 +105,8 @@ export default function (pi: ExtensionAPI) {
 		const title = [`${what} to Telegram`, target, reply, input.code_blocks ? "(code blocks)" : ""].filter(Boolean).join(" ") + "?";
 		const ok = ctx.hasUI && (await ctx.ui.confirm(preview(title), approvalBody(title, quote + ((file ? input.caption : input.text) ?? ""))));
 		if (!ok) return { block: true, reason: "The user did not approve this Telegram post." };
+		if (file && (!approved || fileVersion(input.path ?? "") !== approved)) {
+			return { block: true, reason: `Nothing was sent: ${input.path} changed while the user looked at the prompt; send it again.` };
+		}
 	});
 }
