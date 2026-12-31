@@ -19,6 +19,9 @@ const (
 	DefaultBaseURL  = "https://api.telegram.org"
 	MaxDownload     = 20 << 20
 	MaxUpload       = 50 << 20
+	MaxPhoto        = 10 << 20
+	MaxPhotoSides   = 10000
+	MaxPhotoRatio   = 20
 	MaxSticker      = 512 << 10
 	StickerSide     = 512
 	downloadTimeout = 2 * time.Minute
@@ -302,6 +305,10 @@ func (c *Client) UploadSticker(ctx context.Context, chat, name string, r io.Read
 
 func (c *Client) SendDocument(ctx context.Context, chat, name string, r io.Reader, caption string, reply *ReplyParameters) (Message, error) {
 	return c.upload(ctx, "sendDocument", "document", chat, name, r, caption, reply)
+}
+
+func (c *Client) SendPhoto(ctx context.Context, chat, name string, r io.Reader, caption string, reply *ReplyParameters) (Message, error) {
+	return c.upload(ctx, "sendPhoto", "photo", chat, name, r, caption, reply)
 }
 
 // The body streams from r, so a retry needs a fresh reader.

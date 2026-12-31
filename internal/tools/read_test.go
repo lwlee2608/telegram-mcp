@@ -99,7 +99,11 @@ func (f *fakeBot) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if filepath.Base(r.URL.Path) == "sendDocument" {
-		f.sendDocument(w, r)
+		f.sendFile(w, r, "document")
+		return
+	}
+	if filepath.Base(r.URL.Path) == "sendPhoto" {
+		f.sendFile(w, r, "photo")
 		return
 	}
 	if filepath.Base(r.URL.Path) == "sendSticker" {
